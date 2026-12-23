@@ -1,0 +1,229 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One walk down the tree finds the longest prefix of a key that has a value: `walk` gives what `ancestor_len` says.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, ancestor_len, ancestor_len_upto, combine, free, heads, is_prefix, is_some, leaf, lookup, node, shaped,
+    walk
+from Rattle.radix_trie.specs.Lemmas use bool_cases, found_below, found_here, found_past, prefix_len, prefix_refl
+from Rattle.radix_trie.specs.Keys use drop_append, prefix_append
+from Rattle.radix_trie.specs.Shape use shaped_parts
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, not, take, true, ℕ, ◌&&◌,
+    ◌+◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use length-drop, length-take, lengths
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.List use append-nil
+
+pub heads_take_pos : (p r : Key) (n : ℕ) → 0 < n → heads p (take n r) ≡ heads p r
+heads_take_pos _ _ zero bad = absurd (omega only (bad))
+heads_take_pos [] _ (suc _) _ = refl
+heads_take_pos (_ ∷ _) [] (suc _) _ = refl
+heads_take_pos (_ ∷ _) (_ ∷ _) (suc _) _ = refl
+
+pub prefix_of_take : (p r : Key) (n : ℕ) → is_prefix p (take n r) ≡ true → is_prefix p r ≡ true
+prefix_of_take [] _ _ _ = refl
+prefix_of_take (_ ∷ _) _ zero bad = absurd (grind only (bad))
+prefix_of_take (_ ∷ _) [] (suc _) bad = absurd (grind only (bad))
+prefix_of_take (x ∷ xs) (y ∷ ys) (suc n) h = grind (prefix_of_take xs ys n (grind only (h)))
+
+pub short_not_prefix : (p r : Key) (n : ℕ) → n < length p → is_prefix p (take n r) ≡ false
+short_not_prefix p r n lt = elim (bool_cases (is_prefix p (take n r))) [
+  | inl h ↦ absurd (grind only (lt, prefix_len p (take n r) h, length-take n r))
+  | inr h ↦ h
+]
+
+pub take_split : (p r : Key) (n : ℕ) → is_prefix p r ≡ true → length p ≤ n
+    → take n r ≡ p ++ take (n - length p) (drop (length p) r)
+take_split [] r n _ _ = grind
+take_split (_ ∷ _) [] _ bad _ = absurd (grind only (bad))
+take_split (_ ∷ _) (_ ∷ _) zero _ bad = absurd (grind only (bad))
+take_split (x ∷ xs) (y ∷ ys) (suc n) pre le =
+    let rest = take_split xs ys n (grind only (pre)) (grind only (le)) in
+    let same : x ≡ y = grind only (pre) in
+    grind (rest, same)
+
+pub combine_cond : (c : Bool) (j : ℕ) (u : Option ℕ) (q : ℕ) (b : Option ℕ)
+    → combine (cond c (Some j) u) q b ≡ cond c (Some (q + j)) (combine u q b)
+combine_cond true _ _ _ _ = refl
+combine_cond false _ _ _ _ = refl
+
+pub combine_assoc : (u : Option ℕ) (q : ℕ) (b0 : Option ℕ) (d : ℕ) (b : Option ℕ)
+    → combine (combine u q b0) d b ≡ combine u (d + q) (combine b0 d b)
+combine_assoc None _ _ _ _ = refl
+combine_assoc (Some m) q _ d _ = ap Some (omega)
+
+pub combine_first : (c : Bool) (q d : ℕ) (b : Option ℕ)
+    → combine (cond c (Some q) None) d b ≡ cond c (Some (d + q)) b
+combine_first true _ _ _ = refl
+combine_first false _ _ _ = refl
+
+mod _ {V : Type 0} where
+  pub chain_nil : (t : Tree V) → shaped t ≡ true → lookup t [] ≡ None
+  chain_nil leaf _ = refl
+  chain_nil (node [] _ _ _) bad = absurd (grind only (bad))
+  chain_nil (node (x ∷ xs) v ch nx) sh = chain_nil nx (grind only (sh))
+
+  pub upto_ext : (a b : Tree V) (r : Key) → ((n : ℕ) → lookup a (take n r) ≡ lookup b (take n r))
+      → (n : ℕ) → ancestor_len_upto a r n ≡ ancestor_len_upto b r n
+  upto_ext a b r same zero = ap (λ o. cond (is_some o) (Some zero) None) (same zero)
+  upto_ext a b r same (suc n) =
+      let here = same (suc n) in
+      let rest = upto_ext a b r same n in
+      grind only (here, rest)
+
+  pub upto_none : (t : Tree V) (r : Key) → ((n : ℕ) → lookup t (take n r) ≡ None)
+      → (n : ℕ) → ancestor_len_upto t r n ≡ None
+  upto_none t r none zero = ap (λ o. cond (is_some o) (Some zero) None) (none zero)
+  upto_none t r none (suc n) =
+      let here = none (suc n) in
+      let rest = upto_none t r none n in
+      grind only (here, rest)
+
+  pub upto_leaf : (r : Key) (t : Tree V) → t ≡ leaf → ancestor_len_upto t r (length r) ≡ None
+  upto_leaf r t e = ap (λ u. ancestor_len_upto u r (length r)) e ∙ upto_none leaf r (λ _. refl) (length r)
+
+  pub upto_le : (t : Tree V) (r : Key) (n m : ℕ) → ancestor_len_upto t r n ≡ Some m → m ≤ n
+  upto_le t r zero m h = elim (bool_cases (is_some (lookup t (take zero r)))) [
+    | inl s ↦ grind only (h, s)
+    | inr s ↦ absurd (grind only (h, s))
+  ]
+  upto_le t r (suc n) m h = elim (bool_cases (is_some (lookup t (take (suc n) r)))) [
+    | inl s ↦ grind only (h, s)
+    | inr s ↦
+        let below = upto_le t r n m (grind only (h, s)) in
+        omega only (below)
+  ]
+
+  pub upto_zero : (t : Tree V) (r : Key) → shaped t ≡ true → ancestor_len_upto t r zero ≡ None
+  upto_zero t r sh = ap (λ o. cond (is_some o) (Some zero) None) (chain_nil t sh)
+
+  -- Below a node whose piece starts the key: nothing shorter than the piece, then the node's value, then what the
+  -- children hold, shifted by the piece.
+  pub upto_down : (p r : Key) (v : Option V) (ch nx : Tree V) → is_prefix p r ≡ true → shaped ch ≡ true
+      → ((n : ℕ) → n < length p → lookup (node p v ch nx) (take n r) ≡ None)
+      → (n : ℕ) → n ≤ length r
+      → ancestor_len_upto (node p v ch nx) r n
+        ≡ cond (ltb n (length p)) None
+            (combine (ancestor_len_upto ch (drop (length p) r) (n - length p)) (length p)
+              (cond (is_some v) (Some (length p)) None))
+  upto_down p r v ch nx pre sc early zero _ = elim (bool_cases (ltb zero (length p))) [
+    | inl lt ↦
+        let none = early zero (grind only (lt)) in
+        grind only (lt, none)
+    | inr ge ↦
+        let lp : length p ≡ 0 = grind only (ge) in
+        let at : lookup (node p v ch nx) (take zero r) ≡ v = found_here p [] v ch nx (grind (lp)) (grind (lp)) in
+        let below = upto_zero ch (drop (length p) r) sc in
+        let zl : zero - length p ≡ zero = omega only (lp) in
+        grind only (ge, lp, at, below, zl, combine_first (is_some v) (length p) (length p) None)
+  ]
+  upto_down p r v ch nx pre sc early (suc n) le =
+      let ih = upto_down p r v ch nx pre sc early n (omega only (le)) in
+      let r' = drop (length p) r in
+      let lpr : length p ≤ length r = prefix_len p r pre in
+      let cases : ((suc n < length p) ⊎ (suc n ≡ length p)) ⊎ (length p < suc n) = omega in
+      elim cases [
+        | inl (inl lt) ↦
+            let none = early (suc n) lt in
+            grind only (lt, none, ih)
+        | inl (inr eq) ↦
+            let z : suc n - length p ≡ zero = omega only (eq) in
+            let ts : take (suc n) r ≡ p =
+                take_split p r (suc n) pre (omega only (eq)) ∙ ap (λ j. p ++ take j r') z ∙ append-nil p in
+            let at : lookup (node p v ch nx) (take (suc n) r) ≡ v =
+                ap (lookup (node p v ch nx)) ts ∙ found_here p p v ch nx (prefix_refl p) refl in
+            let below : ancestor_len_upto ch r' (suc n - length p) ≡ None =
+                ap (ancestor_len_upto ch r') z ∙ upto_zero ch r' sc in
+            grind only (eq, at, ih, below, combine_first (is_some v) (length p) (length p) None)
+        | inr gt ↦
+            let k = n - length p in
+            let mk : suc n - length p ≡ suc k = omega only (gt) in
+            let s = take (suc k) r' in
+            let ts : take (suc n) r ≡ p ++ s =
+                take_split p r (suc n) pre (omega only (gt)) ∙ ap (λ j. p ++ take j r') mk in
+            let ls : 0 < length s = grind (length-take (suc k) r', length-drop (length p) r, le, gt) in
+            let lps : eqb (length p) (length (p ++ s)) ≡ false = grind (lengths, ls) in
+            let look : lookup (node p v ch nx) (take (suc n) r) ≡ lookup ch s =
+                ap (lookup (node p v ch nx)) ts
+                ∙ found_below p (p ++ s) v ch nx (prefix_append p s) lps ∙ ap (lookup ch) (drop_append p s) in
+            let step : ancestor_len_upto ch r' (suc n - length p)
+                  ≡ cond (is_some (lookup ch s)) (Some (suc k)) (ancestor_len_upto ch r' k) =
+                ap (ancestor_len_upto ch r') mk in
+            let cc = combine_cond (is_some (lookup ch s)) (suc k) (ancestor_len_upto ch r' k) (length p)
+                (cond (is_some v) (Some (length p)) None) in
+            let total : length p + suc k ≡ suc n = omega only (gt) in
+            grind only (gt, look, ih, step, cc, total)
+      ]
+
+  -- What a chain holds at the prefixes of a key whose first byte none of its nodes starts with.
+  pub past_take : (p r : Key) (v : Option V) (ch nx : Tree V) → heads p r ≡ false → 0 < length p
+      → (n : ℕ) → lookup (node p v ch nx) (take n r) ≡ lookup nx (take n r)
+  past_take p r v ch nx h pos zero = found_past p [] v ch nx (grind (pos))
+  past_take p r v ch nx h pos (suc n) = found_past p (take (suc n) r) v ch nx (heads_take_pos p r (suc n) (omega) ∙ h)
+
+  pub walk_is : (t : Tree V) (r : Key) (d : ℕ) (b : Option ℕ) → shaped t ≡ true
+      → walk t r d b ≡ combine (ancestor_len_upto t r (length r)) d b
+  walk_is leaf r d b _ = ap (λ o. combine o d b) (sym (upto_none leaf r (λ _. refl) (length r)))
+  walk_is (node [] _ _ _) _ _ _ bad = absurd (grind only (bad))
+  walk_is (node (x ∷ xs) v ch nx) r d b sh =
+      let p = x ∷ xs in
+      let parts = shaped_parts p v ch nx sh in
+      elim (bool_cases (heads p r)) [
+        | inr h ↦
+            let same = upto_ext (node p v ch nx) nx r (past_take p r v ch nx h parts.0) (length r) in
+            let rest = walk_is nx r d b parts.3 in
+            grind only (h, same, rest)
+        | inl h ↦ elim (bool_cases (is_prefix p r)) [
+            | inr np ↦
+                let none : (n : ℕ) → lookup (node p v ch nx) (take n r) ≡ None = λ n. elim n as
+                    (λ m. lookup (node p v ch nx) (take m r) ≡ None) [
+                  | zero ↦ chain_nil nx parts.3
+                  | suc m ↦
+                      let hm : heads p (take (suc m) r) ≡ true = heads_take_pos p r (suc m) (omega) ∙ h in
+                      let pm : is_prefix p (take (suc m) r) ≡ false = elim (bool_cases (is_prefix p (take (suc m) r))) [
+                        | inl y ↦ absurd (grind only (np, prefix_of_take p r (suc m) y))
+                        | inr y ↦ y
+                      ] in
+                      grind only (hm, pm)
+                ] in
+                let nothing = upto_none (node p v ch nx) r none (length r) in
+                grind only (h, np, nothing)
+            | inl pre ↦
+                let early : (n : ℕ) → n < length p → lookup (node p v ch nx) (take n r) ≡ None = λ n lt. elim n as
+                    (λ m. m < length p → lookup (node p v ch nx) (take m r) ≡ None) [
+                  | zero ↦ λ _. chain_nil nx parts.3
+                  | suc m ↦ λ short.
+                      let hm : heads p (take (suc m) r) ≡ true = heads_take_pos p r (suc m) (omega) ∙ h in
+                      let pm = short_not_prefix p r (suc m) short in
+                      grind only (hm, pm)
+                ] lt in
+                let lpr : length p ≤ length r = prefix_len p r pre in
+                let down = upto_down p r v ch nx pre parts.2 early (length r) (omega) in
+                let first = combine_first (is_some v) (length p) d b in
+                elim (bool_cases (eqb (length p) (length r))) [
+                  | inl l ↦
+                      let zl : length r - length p ≡ zero = grind only (l) in
+                      let below : ancestor_len_upto ch (drop (length p) r) (length r - length p) ≡ None =
+                          ap (ancestor_len_upto ch (drop (length p) r)) zl ∙ upto_zero ch (drop (length p) r) parts.2 in
+                      grind only (h, pre, l, down, below, first, combine_first (is_some v) (length p) (length p) None)
+                  | inr l ↦
+                      let r' = drop (length p) r in
+                      let lr : length r' ≡ length r - length p = length-drop (length p) r in
+                      let rest = walk_is ch r' (d + length p) (cond (is_some v) (Some (d + length p)) b) parts.2 in
+                      let ass = combine_assoc (ancestor_len_upto ch r' (length r - length p)) (length p)
+                          (cond (is_some v) (Some (length p)) None) d b in
+                      let lt : ltb (length r) (length p) ≡ false = grind only (lpr) in
+                      grind only (h, pre, l, down, rest, lr, ass, first, lt)
+                ]
+          ]
+      ]
+
+  -- At the root, whose piece is empty.
+  pub root_ancestor : (v : Option V) (ch : Tree V) (key : Key) → shaped ch ≡ true
+      → ancestor_len (node [] v ch leaf) key
+        ≡ combine (ancestor_len_upto ch key (length key)) 0 (cond (is_some v) (Some 0) None)
+  root_ancestor v ch key sc =
+      let down = upto_down [] key v ch leaf refl sc (λ n lt. absurd (omega only (lt))) (length key) (omega) in
+      grind only (down)

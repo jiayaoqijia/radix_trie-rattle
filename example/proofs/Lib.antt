@@ -1,0 +1,39 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.example.crate.needs use put_then_get-returns-goal, take_out-returns-goal
+from Rattle.radix_trie.specs use lookup
+from Rattle.radix_trie.specs.Lemmas use same_key_refl
+from Rattle.radix_trie.specs use is_some
+from RattleGenerated.Prelude use List, None, Some, cond, false, inl, inr, ℕ, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub put_then_get-returns {𝓁} : put_then_get-returns-goal {𝓁}
+put_then_get-returns known =
+    let key = known.args.key in
+    let cloned : known.clone-again.result ≡ key = equal_clones key known.clone-again.result known.clone-again.ensures.value in
+    let same : known.deref.result.now ≡ key = grind only (known.deref.ensures.value, cloned) in
+    let stored : lookup known.borrow-insert.new key ≡ Some known.args.value =
+        known.insert.ensures.unnamed-2 key
+        ∙ ap (λ b. cond b (Some known.args.value) (lookup known.args.routes.old key)) (same_key_refl key) in
+    let found : lookup known.borrow-insert.new known.deref.result.now ≡ Some known.args.value =
+        ap (λ k. lookup known.borrow-insert.new k) same ∙ stored in
+    elim known.match-get.branch [
+      | inl way ↦ grind only (way.value-is, way.in-Some.is, known.get.ensures.value, found)
+      | inr way ↦ absurd (grind only (way.in-None.is, known.get.ensures.value, found))
+    ]
+
+pub take_out-returns {𝓁} : take_out-returns-goal {𝓁}
+take_out-returns known =
+    let key = known.args.key.now in
+    let gone : lookup known.borrow-remove.new key ≡ None =
+        known.remove.ensures.unnamed-2 key
+        ∙ ap (λ b. cond b None (lookup known.args.routes.old key)) (same_key_refl key) in
+    known.contains_key.ensures.value ∙ ap is_some gone

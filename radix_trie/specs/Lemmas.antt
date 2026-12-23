@@ -1,0 +1,254 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a key finds after a node changes in each of the ways that `insert` changes one.
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.radix_trie.specs use Key, Tree, common, count, heads, is_prefix, is_some, leaf, lookup, node, same_key
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop-drop, drop_of_length-le, get_elem?, length-drop, length-take, lengths
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub same_key_eq : (one other : Key) → same_key one other ≡ true → one ≡ other
+same_key_eq [] [] _ = refl
+same_key_eq [] (_ ∷ _) bad = grind
+same_key_eq (_ ∷ _) [] bad = grind
+same_key_eq (x ∷ xs) (y ∷ ys) same = grind (same_key_eq xs ys)
+
+pub same_key_refl : (one : Key) → same_key one one ≡ true
+same_key_refl [] = refl
+same_key_refl (x ∷ xs) = grind (same_key_refl xs)
+
+pub heads_of_prefix : (p k : Key) → is_prefix p k ≡ true → heads p k ≡ true
+heads_of_prefix [] _ _ = refl
+heads_of_prefix (_ ∷ _) [] bad = grind only (bad)
+heads_of_prefix (_ ∷ _) (_ ∷ _) h = grind only (h)
+
+pub prefix_refl : (k : Key) → is_prefix k k ≡ true
+prefix_refl [] = refl
+prefix_refl (x ∷ xs) = grind (prefix_refl xs)
+
+pub prefix_take : (n : ℕ) (k : Key) → is_prefix (take n k) k ≡ true
+prefix_take zero _ = refl
+prefix_take (suc _) [] = refl
+prefix_take (suc n) (x ∷ xs) = grind (prefix_take n xs)
+
+pub prefix_whole : (p k : Key) → is_prefix p k ≡ true → length p ≡ length k → p ≡ k
+prefix_whole [] [] _ _ = refl
+prefix_whole [] (_ ∷ _) _ bad = absurd (grind only (bad))
+prefix_whole (_ ∷ _) [] bad _ = absurd (grind only (bad))
+prefix_whole (x ∷ xs) (y ∷ ys) h l =
+    let first : x ≡ y = grind only (h) in
+    let rest : xs ≡ ys = prefix_whole xs ys (grind only (h)) (grind only (l)) in
+    λ i. first i ∷ rest i
+
+-- Past a common prefix, two keys are the same if they were.
+pub prefix_same : (p a b : Key) → is_prefix p a ≡ true → is_prefix p b ≡ true
+    → same_key (drop (length p) a) (drop (length p) b) ≡ same_key a b
+prefix_same [] _ _ _ _ = refl
+prefix_same (_ ∷ _) [] _ bad _ = absurd (grind only (bad))
+prefix_same (_ ∷ _) (_ ∷ _) [] _ bad = absurd (grind only (bad))
+prefix_same (x ∷ xs) (y ∷ ys) (z ∷ zs) ha hb =
+    let rest = prefix_same xs ys zs (grind only (ha)) (grind only (hb)) in
+    grind only (rest, ha, hb)
+
+-- The key ends with the piece, or it is a key that this node doesn't hold.
+pub prefix_split : (c : ℕ) (p k : Key) → c ≤ length p
+    → is_prefix p k ≡ (is_prefix (take c p) k && is_prefix (drop c p) (drop c k))
+prefix_split zero _ _ _ = refl
+prefix_split (suc _) [] _ bad = absurd (grind only (bad))
+prefix_split (suc _) (_ ∷ _) [] _ = refl
+prefix_split (suc c) (x ∷ xs) (y ∷ ys) le = grind (prefix_split c xs ys (grind only (le)))
+
+pub heads_take : (c : ℕ) (p k : Key) → 0 < c → c ≤ length p → heads (take c p) k ≡ heads p k
+heads_take zero _ _ bad _ = absurd (omega only (bad))
+heads_take (suc _) [] _ _ bad = absurd (grind only (bad))
+heads_take (suc _) (_ ∷ _) [] _ _ = refl
+heads_take (suc _) (_ ∷ _) (_ ∷ _) _ _ = refl
+
+pub common_le : (a b : Key) → (common a b ≤ length a) × (common a b ≤ length b)
+common_le [] _ = (omega, omega)
+common_le (_ ∷ _) [] = (omega, omega)
+common_le (x ∷ xs) (y ∷ ys) = grind (common_le xs ys)
+
+pub common_take : (a b : Key) → take (common a b) a ≡ take (common a b) b
+common_take [] _ = refl
+common_take (_ ∷ _) [] = refl
+common_take (x ∷ xs) (y ∷ ys) = elim (bool_cases (eqb x y)) [
+  | inl same ↦
+      let first : x ≡ y = grind only (same) in
+      let rest = common_take xs ys in
+      grind only (same, first, rest)
+  | inr apart ↦ grind only (apart)
+]
+
+pub common_full : (a b : Key) → is_prefix a b ≡ eqb (common a b) (length a)
+common_full [] _ = refl
+common_full (_ ∷ _) [] = grind
+common_full (x ∷ xs) (y ∷ ys) = grind (common_full xs ys)
+
+pub common_stop : (a b : Key) → common a b < length a → common a b < length b
+    → heads (drop (common a b) a) (drop (common a b) b) ≡ false
+common_stop [] _ bad _ = absurd (omega only (bad))
+common_stop (_ ∷ _) [] _ bad = absurd (grind only (bad))
+common_stop (x ∷ xs) (y ∷ ys) la lb = elim (bool_cases (eqb x y)) [
+  | inl same ↦ grind (same, common_stop xs ys (grind only (la, same)) (grind only (lb, same)))
+  | inr apart ↦ grind only (apart)
+]
+
+pub common_some : (a b : Key) → heads a b ≡ true → 0 < length a → 0 < length b → 0 < common a b
+common_some [] _ _ bad _ = absurd (omega only (bad))
+common_some (_ ∷ _) [] _ _ bad = absurd (grind only (bad))
+common_some (_ ∷ _) (_ ∷ _) h _ _ = grind only (h)
+
+pub heads_nonempty : (p k : Key) → heads p k ≡ true → 0 < length p → 0 < length k
+heads_nonempty [] _ _ bad = absurd (omega only (bad))
+heads_nonempty (_ ∷ _) [] bad _ = absurd (grind only (bad))
+heads_nonempty (_ ∷ _) (_ ∷ _) _ _ = grind
+
+-- One step of the loop that counts the common bytes.
+pub common_step : (a b : Key) (i x : ℕ) → get_elem? a i ≡ Some x → get_elem? b i ≡ Some x
+    → common (drop i a) (drop i b) ≡ suc (common (drop (i + 1) a) (drop (i + 1) b))
+common_step a b i x at_a at_b =
+    rw (drop_next a i at_a, drop_next b i at_b) (grind)
+
+pub common_nil : (a : Key) → common a [] ≡ 0
+common_nil [] = refl
+common_nil (_ ∷ _) = refl
+
+pub common_end : (a b : Key) (i : ℕ)
+    → ((length a ≤ i) ⊎ (length b ≤ i))
+      ⊎ ((x : ℕ) × (y : ℕ) × (get_elem? a i ≡ Some x) × (get_elem? b i ≡ Some y) × (eqb x y ≡ false))
+    → common (drop i a) (drop i b) ≡ 0
+common_end a b i (inl (inl la)) = rw (drop_of_length-le a la) refl
+common_end a b i (inl (inr lb)) = rw (drop_of_length-le b lb) (common_nil (drop i a))
+common_end a b i (inr apart) = rw (drop_next a i apart.2, drop_next b i apart.3) (grind only (apart.4))
+
+pub prefix_len : (p k : Key) → is_prefix p k ≡ true → length p ≤ length k
+prefix_len [] _ _ = omega
+prefix_len (_ ∷ _) [] bad = absurd (grind only (bad))
+prefix_len (_ ∷ xs) (_ ∷ ys) h = grind (prefix_len xs ys (grind only (h)))
+
+pub not_prefix_nil : (q : Key) → 0 < length q → is_prefix q [] ≡ false
+not_prefix_nil [] bad = absurd (omega only (bad))
+not_prefix_nil (_ ∷ _) _ = refl
+
+mod _ {V : Type 0} where
+  -- The node holds the key itself.
+  pub found_here : (p k : Key) (v : Option V) (ch nx : Tree V) → is_prefix p k ≡ true → length p ≡ length k
+      → lookup (node p v ch nx) k ≡ v
+  found_here p k v ch nx pre l = grind only (heads_of_prefix p k pre, pre, l)
+
+  pub found_below : (p k : Key) (v : Option V) (ch nx : Tree V) → is_prefix p k ≡ true
+      → eqb (length p) (length k) ≡ false → lookup (node p v ch nx) k ≡ lookup ch (drop (length p) k)
+  found_below p k v ch nx pre l = grind only (heads_of_prefix p k pre, pre, l)
+
+  pub found_past : (p k : Key) (v : Option V) (ch nx : Tree V) → heads p k ≡ false
+      → lookup (node p v ch nx) k ≡ lookup nx k
+  found_past p k v ch nx h = grind only (h)
+
+  pub empty_none : (k j : Key) → lookup {V = V} (node k None leaf leaf) j ≡ None
+  empty_none k j = grind
+
+  -- The node's own key gets a value.
+  pub set_at : (k : Key) (v : Option V) (w : V) (ch nx : Tree V) (j : Key)
+      → lookup (node k (Some w) ch nx) j ≡ cond (same_key j k) (Some w) (lookup (node k v ch nx) j)
+  set_at k v w ch nx j = elim (bool_cases (same_key j k)) [
+    | inl s ↦
+        let e : j ≡ k = same_key_eq j k s in
+        let hk = heads_of_prefix k k (prefix_refl k) in
+        grind only (s, e, hk, prefix_refl k)
+    | inr s ↦ elim (bool_cases (is_prefix k j)) [
+        | inl pre ↦ elim (bool_cases (eqb (length k) (length j))) [
+            | inl l ↦
+                let e : k ≡ j = prefix_whole k j pre (grind only (l)) in
+                absurd (grind only (s, e, same_key_refl k))
+            | inr l ↦ grind only (s, pre, l)
+          ]
+        | inr pre ↦ grind only (s, pre)
+      ]
+  ]
+
+  pub set_here : (p k : Key) (v : Option V) (w : V) (ch nx : Tree V) → is_prefix p k ≡ true → length p ≡ length k
+      → (j : Key) → lookup (node p (Some w) ch nx) j ≡ cond (same_key j k) (Some w) (lookup (node p v ch nx) j)
+  set_here p k v w ch nx pre l = subst (λ q. (j : Key)
+        → lookup (node q (Some w) ch nx) j ≡ cond (same_key j k) (Some w) (lookup (node q v ch nx) j))
+      (sym (prefix_whole p k pre l)) (set_at k v w ch nx)
+
+  pub single_is : (k : Key) (w : V) (j : Key)
+      → lookup (node k (Some w) leaf leaf) j ≡ cond (same_key j k) (Some w) (lookup leaf j)
+  single_is k w j = set_at k None w leaf leaf j ∙ ap (λ o. cond (same_key j k) (Some w) o) (empty_none k j)
+
+  -- The key goes on to a later sibling.
+  pub past : (p k : Key) (v : Option V) (w : V) (ch nx nx' : Tree V) → heads p k ≡ false
+      → ((j : Key) → lookup nx' j ≡ cond (same_key j k) (Some w) (lookup nx j))
+      → (j : Key) → lookup (node p v ch nx') j ≡ cond (same_key j k) (Some w) (lookup (node p v ch nx) j)
+  past p k v w ch nx nx' hk step j = elim (bool_cases (heads p j)) [
+    | inl h ↦ elim (bool_cases (same_key j k)) [
+        | inl s ↦ absurd (grind only (h, hk, same_key_eq j k s))
+        | inr s ↦ grind only (h, s)
+      ]
+    | inr h ↦ grind only (h, step j)
+  ]
+
+  -- The key goes on to the children.
+  pub down : (p k : Key) (v : Option V) (w : V) (ch ch' nx : Tree V) → is_prefix p k ≡ true
+      → eqb (length p) (length k) ≡ false
+      → ((j : Key) → lookup ch' j ≡ cond (same_key j (drop (length p) k)) (Some w) (lookup ch j))
+      → (j : Key) → lookup (node p v ch' nx) j ≡ cond (same_key j k) (Some w) (lookup (node p v ch nx) j)
+  down p k v w ch ch' nx pre lk step j = elim (bool_cases (is_prefix p j)) [
+    | inl pj ↦
+        let hj = heads_of_prefix p j pj in
+        elim (bool_cases (eqb (length p) (length j))) [
+          | inl l ↦ elim (bool_cases (same_key j k)) [
+              | inl s ↦ absurd (grind only (l, lk, same_key_eq j k s))
+              | inr s ↦ grind only (hj, pj, l, s)
+            ]
+          | inr l ↦ grind only (hj, pj, l, step (drop (length p) j), prefix_same p j k pj pre)
+        ]
+    | inr pj ↦ elim (bool_cases (same_key j k)) [
+        | inl s ↦ absurd (grind only (pj, pre, same_key_eq j k s))
+        | inr s ↦ grind only (pj, s)
+      ]
+  ]
+
+  -- A node cut in two, the front with no value, holds what it held.
+  pub split_same : (p : Key) (c : ℕ) (v : Option V) (ch nx : Tree V) → 0 < c → c < length p → (j : Key)
+      → lookup (node (take c p) None (node (drop c p) v ch leaf) nx) j ≡ lookup (node p v ch nx) j
+  split_same p c v ch nx pos below j =
+      let le : c ≤ length p = omega only (below) in
+      let ht = heads_take c p j pos le in
+      let ps = prefix_split c p j le in
+      let lt : length (take c p) ≡ c = grind only (length-take c p, le) in
+      elim (bool_cases (heads p j)) [
+        | inr h ↦ grind only (h, ht)
+        | inl h ↦ elim (bool_cases (is_prefix (take c p) j)) [
+            | inr t ↦ grind only (h, ht, t, ps)
+            | inl t ↦
+                let lj : c ≤ length j = grind only (prefix_len (take c p) j t, lt) in
+                elim (bool_cases (eqb c (length j))) [
+                  | inl e ↦
+                      let dj : drop c j ≡ [] = drop_of_length-le j (grind only (e)) in
+                      let pd : is_prefix (drop c p) (drop c j) ≡ false =
+                          rw dj (not_prefix_nil (drop c p) (grind only (length-drop c p, below))) in
+                      grind only (h, ht, t, e, lt, ps, pd)
+                  | inr e ↦ elim (bool_cases (is_prefix (drop c p) (drop c j))) [
+                      | inl d ↦
+                          let hd = heads_of_prefix (drop c p) (drop c j) d in
+                          let el : eqb (length (drop c p)) (length (drop c j)) ≡ eqb (length p) (length j) =
+                              grind only (length-drop c p, length-drop c j, le, lj) in
+                          let sum : c + length (drop c p) ≡ length p = grind only (length-drop c p, le) in
+                          let dd : drop (length (drop c p)) (drop c j) ≡ drop (length p) j =
+                              drop-drop (length (drop c p)) c j ∙ ap (λ n. drop n j) sum in
+                          grind only (h, ht, t, e, lt, d, hd, ps, el, dd)
+                      | inr d ↦ grind only (h, ht, t, e, lt, ps, d)
+                    ]
+                ]
+          ]
+      ]

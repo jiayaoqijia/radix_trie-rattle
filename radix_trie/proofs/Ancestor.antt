@@ -1,0 +1,142 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The longest prefix with a value: the code walks down once, as `walk` says.
+from RattleGenerated.Prelude use ThisTarget
+mod Ancestor ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-PartialEq-for-u8-eq as u8_eq
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.radix_trie.crate.needs use
+    chain_ancestor-returns-then-not-starts_with-goal, chain_ancestor-returns-then-p-len-goal, chain_ancestor-returns-goal,
+    impl-Trie-V-get_ancestor_value-index-requires-goal, impl-Trie-V-get_ancestor_len-returns-goal
+from Rattle.radix_trie.crate.proofs.Get use starts_is_prefix
+from Rattle.radix_trie.specs use Key, Tree, ancestor_len, ancestor_len_upto, combine, heads, is_prefix, is_some, leaf,
+    lookup, node, shaped, tree_of, walk
+from Rattle.radix_trie.specs.Ancestor use root_ancestor, upto_le, upto_leaf, upto_none, walk_is
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌,
+    ◌≤◌, ◌≡◌
+from native.List use drop-drop
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub chain_ancestor-returns-then-not-starts_with {𝓁} : chain_ancestor-returns-then-not-starts_with-goal {𝓁}
+chain_ancestor-returns-then-not-starts_with _ known =
+    let piece = known.fields_of-node.piece in
+    let r = drop known.args.at known.args.key.now in
+    let rest_is : known.index-rest.result.now ≡ r = known.index-rest.ensures.value in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece r ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) r piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) r p) (sym same) ∙ ap (λ q. starts_with (u8_eq {𝓁}) q known.deref-2.result.now) (sym rest_is)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let hd : heads piece r ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p r) same1) ∙ sym (ap (heads known.deref.result.now) rest_is) ∙ sym known.heads.ensures.value
+        ∙ known.if-not-heads.is in
+    let w : walk (node piece known.fields_of-node.value (tree_of known.fields_of-node.child) (tree_of known.fields_of-node.next))
+          r known.args.at known.args.best ≡ known.args.best = grind only (hd, pre) in
+    rw known.fields_of-node.is (sym w)
+
+pub chain_ancestor-returns-then-p-len {𝓁} : chain_ancestor-returns-then-p-len-goal {𝓁}
+chain_ancestor-returns-then-p-len _ known =
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let at = known.args.at in
+    let best = known.args.best in
+    let r = drop at known.args.key.now in
+    let rest_is : known.index-rest.result.now ≡ r = known.index-rest.ensures.value in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece r ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) r piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) r p) (sym same) ∙ ap (λ q. starts_with (u8_eq {𝓁}) q known.deref-2.result.now) (sym rest_is)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let hd : heads piece r ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p r) same1) ∙ sym (ap (heads known.deref.result.now) rest_is) ∙ sym known.heads.ensures.value
+        ∙ known.if-not-heads.is in
+    let e : eqb (length piece) (length r) ≡ true =
+        grind only (known.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value, rest_is) in
+    let hh : known.match-value.here ≡ cond (is_some v) (Some (at + length piece)) best = elim known.match-value.branch [
+      | inl way ↦ rw (way.here-is, way.in-Full.is, known.end.is, known.len-p.ensures.value) refl
+      | inr way ↦ rw (way.here-is, way.in-Empty.is) refl
+    ] in
+    let w : walk (node piece v (tree_of known.fields_of-node.child) (tree_of known.fields_of-node.next)) r at best
+          ≡ cond (is_some v) (Some (at + length piece)) best = grind only (hd, pre, e) in
+    rw known.fields_of-node.is (hh ∙ sym w)
+
+pub chain_ancestor-returns {𝓁} : chain_ancestor-returns-goal {𝓁}
+chain_ancestor-returns _ known =
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let at = known.args.at in
+    let best = known.args.best in
+    let key = known.args.key.now in
+    let r = drop at key in
+    let rest_is : known.index-rest.result.now ≡ r = known.index-rest.ensures.value in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece r ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) r piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) r p) (sym same) ∙ ap (λ q. starts_with (u8_eq {𝓁}) q known.deref-2.result.now) (sym rest_is)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let hd : heads piece r ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p r) same1) ∙ sym (ap (heads known.deref.result.now) rest_is) ∙ sym known.heads.ensures.value
+        ∙ known.if-not-heads.is in
+    let e : eqb (length piece) (length r) ≡ false =
+        grind only (known.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value, rest_is) in
+    let here = cond (is_some v) (Some (at + length piece)) best in
+    let hh : known.match-value.here ≡ here = elim known.match-value.branch [
+      | inl way ↦ rw (way.here-is, way.in-Full.is, known.end.is, known.len-p.ensures.value) refl
+      | inr way ↦ rw (way.here-is, way.in-Empty.is) refl
+    ] in
+    let nx = tree_of known.fields_of-node.next in
+    let ch = tree_of known.fields_of-node.child in
+    let w : walk (node piece v ch nx) r at best ≡ walk ch (drop (length piece) r) (at + length piece) here =
+        grind only (hd, pre, e) in
+    let ends : known.end.result ≡ at + length piece = known.end.is ∙ ap (λ n. at + n) known.len-p.ensures.value in
+    let dd : drop known.end.result key ≡ drop (length piece) r = ap (λ n. drop n key) (ends ∙ grind) ∙ sym (drop-drop (length piece) at key) in
+    rw known.fields_of-node.is (elim known.match-child.branch [
+      | inl way ↦
+          let at_leaf : walk ch (drop (length piece) r) (at + length piece) here ≡ here =
+              ap (λ c. walk (tree_of c) (drop (length piece) r) (at + length piece) here) way.in-None-child.is in
+          rw way.value-is (hh ∙ sym at_leaf ∙ sym w)
+      | inr way ↦
+          let below = way.chain_ancestor-in-Some.ensures.value in
+          let child : way.deref-child.result.now ≡ way.in-Some-child.field-0 = grind only (way.deref-child.ensures.value) in
+          let to_f : walk ch (drop (length piece) r) (at + length piece) here
+                ≡ walk way.in-Some-child.field-0 (drop (length piece) r) (at + length piece) here =
+              ap (λ c. walk (tree_of c) (drop (length piece) r) (at + length piece) here) way.in-Some-child.is in
+          rw way.value-is (rw (child, dd, hh, ends) at below ∙ sym to_f ∙ sym w)
+    ])
+
+pub impl-Trie-V-get_ancestor_value-index-requires {𝓁} : impl-Trie-V-get_ancestor_value-index-requires-goal {𝓁}
+impl-Trie-V-get_ancestor_value-index-requires _ known =
+    upto_le known.args.self.now known.args.key.now (length known.args.key.now) known.in-Some.field-0
+      (sym known.get_ancestor_len.ensures.value ∙ known.in-Some.is)
+
+pub impl-Trie-V-get_ancestor_len-returns {𝓁} : impl-Trie-V-get_ancestor_len-returns-goal {𝓁}
+impl-Trie-V-get_ancestor_len-returns _ known =
+    let key = known.args.key.now in
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let sh = known.invariant_of-self.shaped in
+    let b0 = cond (is_some v) (Some 0) None in
+    let bb : known.match-value.best ≡ b0 = elim known.match-value.branch [
+      | inl way ↦ rw (way.best-is, way.in-Full.is) refl
+      | inr way ↦ rw (way.best-is, way.in-Empty.is) refl
+    ] in
+    let root = root_ancestor v ch key sh in
+    rw known.fields_of-self.is (elim known.match-children.branch [
+      | inl way ↦
+          let none : ancestor_len_upto ch key (length key) ≡ None = upto_leaf key ch (ap tree_of way.in-None.is) in
+          rw (way.value-is, bb) (sym (root ∙ ap (λ o. combine o 0 b0) none))
+      | inr way ↦
+          let f0 = way.in-Some.field-0 in
+          let first : way.deref-first.result.now ≡ f0 = grind only (way.deref-first.ensures.value) in
+          let shf : shaped f0 ≡ true = rw way.in-Some.is at sh in
+          let chi : ch ≡ f0 = ap tree_of way.in-Some.is in
+          rw (way.value-is, way.chain_ancestor.ensures.value, first, bb)
+            (walk_is f0 key 0 b0 shf ∙ ap (λ c. combine (ancestor_len_upto c key (length key)) 0 b0) (sym chi) ∙ sym root)
+    ])

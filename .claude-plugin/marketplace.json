@@ -1,0 +1,15 @@
+{
+  "name": "radix_trie-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use radix_trie-rattle, a proved map from byte strings to values for Rattle, with the lookups of a radix trie: insert, remove, and the longest stored prefix of a key.",
+  "plugins": [
+    {
+      "name": "radix_trie-rattle",
+      "source": "./",
+      "description": "Use radix_trie-rattle, a proved map from byte strings to values for Rattle, with the lookups of a radix trie: insert, remove, and the longest stored prefix of a key."
+    }
+  ]
+}

@@ -1,0 +1,307 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking a key out: the code changes the tree as `removed` says.
+from RattleGenerated.Prelude use ThisTarget
+mod Remove ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-PartialEq-for-u8-eq as u8_eq
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.radix_trie.crate.needs use
+    chain_remove-returns-then-not-starts_with-goal, chain_remove-returns-then-not-starts_with-clause-unnamed-2-goal,
+    chain_remove-returns-goal, chain_remove-returns-clause-unnamed-2-goal, impl-Trie-V-2-remove-overflow_sub-len-goal,
+    impl-Trie-V-2-remove-invariant_of-self-goal, impl-Trie-V-2-remove-returns-clause-unnamed-2-goal
+from Rattle.radix_trie.crate.proofs.Get use starts_is_prefix
+from Rattle.radix_trie.specs use Key, Tree, heads, is_prefix, leaf, lookup, merged, node, removed, tree_of, unlink
+from Rattle.radix_trie.specs.Lemmas use found_below, found_here
+from Rattle.radix_trie.specs.Remove use cond_both, down_none, removal, unset_here
+from Rattle.radix_trie.specs use count, is_some, same_key, shaped
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌,
+    ◌≤◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub chain_remove-returns-then-not-starts_with {𝓁} : chain_remove-returns-then-not-starts_with-goal {𝓁}
+chain_remove-returns-then-not-starts_with _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    rw known.fields_of-node.is (grind only (hd, pre))
+
+pub chain_remove-returns-then-not-starts_with-clause-unnamed-2 {𝓁} :
+    chain_remove-returns-then-not-starts_with-clause-unnamed-2-goal {𝓁}
+chain_remove-returns-then-not-starts_with-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let rm : removed (node piece v ch nx) key ≡ node piece v ch nx = grind only (hd, pre) in
+    rw (known.end-node, known.fields_of-node.is) (sym rm)
+
+pub chain_remove-returns {𝓁} : chain_remove-returns-goal {𝓁}
+chain_remove-returns _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    elim known.if-p-len.branch [
+      | inl way ↦
+          let lens : length piece ≡ length key =
+              sym known.len-p.ensures.value ∙ way.if-p-len.is ∙ known.len.ensures.value in
+          rw (way.old-is, way.into_option-old.ensures.value, way.replace.ensures.value, known.fields_of-node.is)
+            (sym (found_here piece key v ch nx pre lens))
+      | inr way ↦
+          let e : eqb (length piece) (length key) ≡ false =
+              grind only (way.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+          let below : way.deref_mut-child.result.old ≡ way.in-Some-child.field-0 =
+              grind only (way.deref_mut-child.ensures.value) in
+          let dropped : way.index.result.now ≡ drop (length piece) key =
+              way.index.ensures.value ∙ ap (λ n. drop n key) known.len-p.ensures.value in
+          rw (way.old-is, way.chain_remove-got.ensures.value, below, dropped, known.fields_of-node.is,
+              way.in-Some-child.is)
+            (sym (found_below piece key v way.in-Some-child.field-0 nx pre e))
+    ]
+
+pub chain_remove-returns-clause-unnamed-2 {𝓁} : chain_remove-returns-clause-unnamed-2-goal {𝓁}
+chain_remove-returns-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    elim known.if-p-len.branch [
+      | inl way ↦
+          let e : eqb (length piece) (length key) ≡ true =
+              grind only (way.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+          let rm : removed (node piece v ch nx) key ≡ merged (node piece None ch nx) = grind only (hd, pre, e) in
+          rw (known.end-node, known.merge.ensures.value, way.node-is, way.replace.ensures.unnamed-2,
+              known.fields_of-node.is) (sym rm)
+      | inr way ↦
+          let e : eqb (length piece) (length key) ≡ false =
+              grind only (way.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+          let c0 = way.in-Some-child.field-0 in
+          let below : way.deref_mut-child.result.old ≡ c0 = grind only (way.deref_mut-child.ensures.value) in
+          let written : way.borrow-child-in-Some.new ≡ way.deref_mut-child.result.new =
+              grind only (way.deref_mut-child.ensures.unnamed-2) in
+          let dropped : way.index.result.now ≡ drop (length piece) key =
+              way.index.ensures.value ∙ ap (λ n. drop n key) known.len-p.ensures.value in
+          let below_new : way.deref_mut-child.result.new ≡ removed c0 (drop (length piece) key) =
+              rw (below, dropped) at way.chain_remove-got.ensures.unnamed-2 in
+          let kid : tree_of way.borrow-unlink_slot-else-p-len.new ≡ unlink (removed c0 (drop (length piece) key)) =
+              way.unlink_slot-else-p-len.ensures.value ∙ ap (λ o. unlink (tree_of o)) way.end-value
+              ∙ ap unlink (written ∙ below_new) in
+          let newt : known.args.node.new ≡ merged (node piece v (unlink (removed c0 (drop (length piece) key))) nx) =
+              known.end-node ∙ known.merge.ensures.value ∙ ap merged (way.node-is
+                ∙ ap (λ t. node piece v t nx) kid) in
+          let rm : removed (node piece v c0 nx) key
+                ≡ merged (node piece v (unlink (removed c0 (drop (length piece) key))) nx) = grind only (hd, pre, e) in
+          rw (known.fields_of-node.is, way.in-Some-child.is) (newt ∙ sym rm)
+    ]
+
+-- The root after `remove`: what it holds, its shape and its count.
+pub record After {V : Type 0} (key : Key) (v : Option V) (ch : Tree V) (v' : Option V) (ch' : Tree V)
+    (old : Option V) : Type 0 where
+  pub finds : (k : Key) → lookup (node [] v' ch' leaf) k ≡ cond (same_key k key) None (lookup (node [] v ch leaf) k)
+  pub shape : shaped ch' ≡ true
+  pub counts : count (node [] v' ch' leaf) + cond (is_some old) 1 0 ≡ count (node [] v ch leaf)
+
+pub impl-Trie-V-2-remove-overflow_sub-len {𝓁} : impl-Trie-V-2-remove-overflow_sub-len-goal {𝓁}
+impl-Trie-V-2-remove-overflow_sub-len _ known =
+    let key = known.args.key.now in
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let a : After key v ch known.if-len-eq0.self-value (tree_of known.if-len-eq0.self-children) known.if-len-eq0.old =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let lk : length {A = ℕ} [] ≡ length key = sym way.if-len-eq0.is ∙ known.len.ensures.value in
+            let nv : known.if-len-eq0.self-value ≡ None = way.self-value-is ∙ way.replace.ensures.unnamed-2 in
+            let nc : known.if-len-eq0.self-children ≡ known.fields_of-self.children = way.self-children-is in
+            let no : known.if-len-eq0.old ≡ v =
+                way.old-is ∙ way.into_option-old.ensures.value ∙ way.replace.ensures.value in
+            rw (nv, nc, no) (record {
+              finds = unset_here [] key v ch leaf refl lk;
+              shape = known.invariant_of-self.shaped;
+              counts = grind })
+        | inr way ↦
+            let lk : eqb (length {A = ℕ} []) (length key) ≡ false =
+                grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            let nv : known.if-len-eq0.self-value ≡ v = way.self-value-is in
+            let kids : tree_of known.if-len-eq0.self-children ≡ unlink (tree_of way.borrow-children.new) =
+                ap tree_of way.self-children-is ∙ way.unlink_slot.ensures.value in
+            let no : known.if-len-eq0.old ≡ way.match-children.got = way.old-is in
+            elim way.match-children.branch [
+              | inl none ↦
+                  let nc : tree_of known.if-len-eq0.self-children ≡ leaf =
+                      kids ∙ ap (λ o. unlink (tree_of o)) (none.end-value ∙ none.in-None.is) in
+                  let ch_is : ch ≡ leaf = ap tree_of none.in-None.is in
+                  rw (nv, nc, no, none.got-is, ch_is) (record {
+                    finds = down_none [] key v leaf leaf leaf refl lk (λ j. sym (cond_both (same_key j key) None));
+                    shape = refl;
+                    counts = grind })
+              | inr some ↦
+                  let f0 = some.in-Some.field-0 in
+                  let sh : shaped f0 ≡ true = rw some.in-Some.is at known.invariant_of-self.shaped in
+                  let r = removal f0 key sh in
+                  let first : some.deref_mut-first.result.old ≡ f0 = grind only (some.deref_mut-first.ensures.value) in
+                  let written : some.borrow-first.new ≡ some.deref_mut-first.result.new =
+                      grind only (some.deref_mut-first.ensures.unnamed-2) in
+                  let newf : some.deref_mut-first.result.new ≡ removed f0 key =
+                      rw first at some.chain_remove-got.ensures.unnamed-2 in
+                  let nc : tree_of known.if-len-eq0.self-children ≡ unlink (removed f0 key) =
+                      kids ∙ ap (λ o. unlink (tree_of o)) some.end-value ∙ ap unlink (written ∙ newf) in
+                  let got : way.match-children.got ≡ lookup f0 key =
+                      some.got-is ∙ rw first at some.chain_remove-got.ensures.value in
+                  let ch_is : ch ≡ f0 = ap tree_of some.in-Some.is in
+                  rw (nv, nc, no, got, ch_is) (record {
+                    finds = down_none [] key v f0 (unlink (removed f0 key)) leaf refl lk r.finds;
+                    shape = r.shape;
+                    counts = grind only (r.counts) })
+            ]
+      ] in
+    grind only (a.counts, known.invariant_of-self.counted, known.in-Some-old.is)
+
+pub impl-Trie-V-2-remove-invariant_of-self {𝓁} : impl-Trie-V-2-remove-invariant_of-self-goal {𝓁}
+impl-Trie-V-2-remove-invariant_of-self _ known =
+    let key = known.args.key.now in
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let a : After key v ch known.if-len-eq0.self-value (tree_of known.if-len-eq0.self-children) known.if-len-eq0.old =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let lk : length {A = ℕ} [] ≡ length key = sym way.if-len-eq0.is ∙ known.len.ensures.value in
+            let nv : known.if-len-eq0.self-value ≡ None = way.self-value-is ∙ way.replace.ensures.unnamed-2 in
+            let nc : known.if-len-eq0.self-children ≡ known.fields_of-self.children = way.self-children-is in
+            let no : known.if-len-eq0.old ≡ v =
+                way.old-is ∙ way.into_option-old.ensures.value ∙ way.replace.ensures.value in
+            rw (nv, nc, no) (record {
+              finds = unset_here [] key v ch leaf refl lk;
+              shape = known.invariant_of-self.shaped;
+              counts = grind })
+        | inr way ↦
+            let lk : eqb (length {A = ℕ} []) (length key) ≡ false =
+                grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            let nv : known.if-len-eq0.self-value ≡ v = way.self-value-is in
+            let kids : tree_of known.if-len-eq0.self-children ≡ unlink (tree_of way.borrow-children.new) =
+                ap tree_of way.self-children-is ∙ way.unlink_slot.ensures.value in
+            let no : known.if-len-eq0.old ≡ way.match-children.got = way.old-is in
+            elim way.match-children.branch [
+              | inl none ↦
+                  let nc : tree_of known.if-len-eq0.self-children ≡ leaf =
+                      kids ∙ ap (λ o. unlink (tree_of o)) (none.end-value ∙ none.in-None.is) in
+                  let ch_is : ch ≡ leaf = ap tree_of none.in-None.is in
+                  rw (nv, nc, no, none.got-is, ch_is) (record {
+                    finds = down_none [] key v leaf leaf leaf refl lk (λ j. sym (cond_both (same_key j key) None));
+                    shape = refl;
+                    counts = grind })
+              | inr some ↦
+                  let f0 = some.in-Some.field-0 in
+                  let sh : shaped f0 ≡ true = rw some.in-Some.is at known.invariant_of-self.shaped in
+                  let r = removal f0 key sh in
+                  let first : some.deref_mut-first.result.old ≡ f0 = grind only (some.deref_mut-first.ensures.value) in
+                  let written : some.borrow-first.new ≡ some.deref_mut-first.result.new =
+                      grind only (some.deref_mut-first.ensures.unnamed-2) in
+                  let newf : some.deref_mut-first.result.new ≡ removed f0 key =
+                      rw first at some.chain_remove-got.ensures.unnamed-2 in
+                  let nc : tree_of known.if-len-eq0.self-children ≡ unlink (removed f0 key) =
+                      kids ∙ ap (λ o. unlink (tree_of o)) some.end-value ∙ ap unlink (written ∙ newf) in
+                  let got : way.match-children.got ≡ lookup f0 key =
+                      some.got-is ∙ rw first at some.chain_remove-got.ensures.value in
+                  let ch_is : ch ≡ f0 = ap tree_of some.in-Some.is in
+                  rw (nv, nc, no, got, ch_is) (record {
+                    finds = down_none [] key v f0 (unlink (removed f0 key)) leaf refl lk r.finds;
+                    shape = r.shape;
+                    counts = grind only (r.counts) })
+            ]
+      ] in
+    record {
+      counted = elim known.match-old.branch [
+        | inl way ↦ rw way.self-len-is (grind only (a.counts, known.invariant_of-self.counted, way.in-Some-old.is))
+        | inr way ↦ rw way.self-len-is (grind only (a.counts, known.invariant_of-self.counted, way.in-None-old.is))
+      ];
+      shaped = a.shape }
+
+pub impl-Trie-V-2-remove-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-2-remove-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-2-remove-returns-clause-unnamed-2 _ known =
+    let key = known.args.key.now in
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let a : After key v ch known.if-len-eq0.self-value (tree_of known.if-len-eq0.self-children) known.if-len-eq0.old =
+      elim known.if-len-eq0.branch [
+        | inl way ↦
+            let lk : length {A = ℕ} [] ≡ length key = sym way.if-len-eq0.is ∙ known.len.ensures.value in
+            let nv : known.if-len-eq0.self-value ≡ None = way.self-value-is ∙ way.replace.ensures.unnamed-2 in
+            let nc : known.if-len-eq0.self-children ≡ known.fields_of-self.children = way.self-children-is in
+            let no : known.if-len-eq0.old ≡ v =
+                way.old-is ∙ way.into_option-old.ensures.value ∙ way.replace.ensures.value in
+            rw (nv, nc, no) (record {
+              finds = unset_here [] key v ch leaf refl lk;
+              shape = known.invariant_of-self.shaped;
+              counts = grind })
+        | inr way ↦
+            let lk : eqb (length {A = ℕ} []) (length key) ≡ false =
+                grind only (way.if-len-eq0.is, known.len.ensures.value) in
+            let nv : known.if-len-eq0.self-value ≡ v = way.self-value-is in
+            let kids : tree_of known.if-len-eq0.self-children ≡ unlink (tree_of way.borrow-children.new) =
+                ap tree_of way.self-children-is ∙ way.unlink_slot.ensures.value in
+            let no : known.if-len-eq0.old ≡ way.match-children.got = way.old-is in
+            elim way.match-children.branch [
+              | inl none ↦
+                  let nc : tree_of known.if-len-eq0.self-children ≡ leaf =
+                      kids ∙ ap (λ o. unlink (tree_of o)) (none.end-value ∙ none.in-None.is) in
+                  let ch_is : ch ≡ leaf = ap tree_of none.in-None.is in
+                  rw (nv, nc, no, none.got-is, ch_is) (record {
+                    finds = down_none [] key v leaf leaf leaf refl lk (λ j. sym (cond_both (same_key j key) None));
+                    shape = refl;
+                    counts = grind })
+              | inr some ↦
+                  let f0 = some.in-Some.field-0 in
+                  let sh : shaped f0 ≡ true = rw some.in-Some.is at known.invariant_of-self.shaped in
+                  let r = removal f0 key sh in
+                  let first : some.deref_mut-first.result.old ≡ f0 = grind only (some.deref_mut-first.ensures.value) in
+                  let written : some.borrow-first.new ≡ some.deref_mut-first.result.new =
+                      grind only (some.deref_mut-first.ensures.unnamed-2) in
+                  let newf : some.deref_mut-first.result.new ≡ removed f0 key =
+                      rw first at some.chain_remove-got.ensures.unnamed-2 in
+                  let nc : tree_of known.if-len-eq0.self-children ≡ unlink (removed f0 key) =
+                      kids ∙ ap (λ o. unlink (tree_of o)) some.end-value ∙ ap unlink (written ∙ newf) in
+                  let got : way.match-children.got ≡ lookup f0 key =
+                      some.got-is ∙ rw first at some.chain_remove-got.ensures.value in
+                  let ch_is : ch ≡ f0 = ap tree_of some.in-Some.is in
+                  rw (nv, nc, no, got, ch_is) (record {
+                    finds = down_none [] key v f0 (unlink (removed f0 key)) leaf refl lk r.finds;
+                    shape = r.shape;
+                    counts = grind only (r.counts) })
+            ]
+      ] in
+    λ k. rw (known.end-self, known.fields_of-self.is) (a.finds k)

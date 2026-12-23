@@ -1,0 +1,64 @@
+// Copyright 2026 The radix_trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Routes paths by their longest stored prefix, and proves that a stored route is found again, and that a route
+//! taken out is gone.
+
+#![targets("x86_64-linux")]
+
+use radix_trie::Trie;
+
+/// Stores a route and looks it up again. The contract follows from that of `insert` at the key itself.
+#[total]
+pub fn put_then_get(routes: &mut Trie<u32>, key: Vec<u8>, value: u32) -> Option<u32>
+    ensures { result ≡ Some value }
+{
+    let again = key.clone();
+    routes.insert(key, value);
+    match routes.get(&again) {
+        Some(found) => Some(*found),
+        None => None,
+    }
+}
+
+/// Takes a route out: afterwards the trie no longer has its key. The contract follows from that of `remove` at the
+/// key itself.
+#[total]
+pub fn take_out(routes: &mut Trie<u32>, key: &[u8]) -> bool
+    ensures { result ≡ false }
+{
+    routes.remove(key);
+    routes.contains_key(key)
+}
+
+#[unconfined]
+fn main() {
+    let mut routes: Trie<u32> = Trie::new();
+    routes.insert(b"/".to_vec(), 1);
+    routes.insert(b"/api/".to_vec(), 2);
+    routes.insert(b"/api/v2/".to_vec(), 3);
+    assert!(put_then_get(&mut routes, b"/static/".to_vec(), 4) == Some(4));
+    assert!(routes.len() == 4);
+
+    // The longest stored prefix of a path picks its route.
+    assert!(routes.get_ancestor_value(b"/api/v2/users") == Some(&3));
+    assert!(routes.get_ancestor_value(b"/about") == Some(&1));
+    for path in [b"/api/v2/users".as_slice(), b"/api/v1/users".as_slice(), b"/static/logo.svg".as_slice(), b"/about".as_slice()] {
+        match routes.get_ancestor_value(path) {
+            Some(route) => println!("{} -> route {}", String::from_utf8_lossy(path), route),
+            None => println!("{} -> none", String::from_utf8_lossy(path)),
+        }
+    }
+
+    // The length of the longest stored prefix
+    assert!(routes.get_ancestor_len(b"/api/v1/users") == Some(5));
+    assert!(routes.insert(b"/api/".to_vec(), 5) == Some(2));
+    assert!(routes.len() == 4);
+
+    // remove gives back the value, and the shorter prefix takes over.
+    assert!(routes.remove(b"/api/v2/") == Some(3));
+    assert!(routes.get_ancestor_value(b"/api/v2/users") == Some(&5));
+    assert!(!take_out(&mut routes, b"/api/"));
+    assert!(routes.get_ancestor_value(b"/api/v2/users") == Some(&1));
+    assert!(routes.len() == 2);
+}

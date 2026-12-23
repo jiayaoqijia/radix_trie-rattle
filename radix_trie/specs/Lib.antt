@@ -1,0 +1,203 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A trie as its contracts see it: the tree itself. A node has a piece of a key, the value of the key that ends there,
+-- its first child and its next sibling. `lookup` says what the tree maps a key to.
+
+pub mod Lemmas
+pub mod Keys
+pub mod Shape
+pub mod Remove
+pub mod Ancestor
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use list_eq
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, ◌++◌, eqb, false, length, drop, take, true, ℕ, ◌&&◌, ◌∷◌, ◌≡◌, ◌+◌,
+    not, ◌||◌, ⊤
+
+abbrev pub Key : Type 0
+Key = List ℕ
+
+pub data Tree (V : Type 0) : Type 0 where
+  leaf : Tree V
+  node : Key → Option V → Tree V → Tree V → Tree V
+
+-- The two keys are the same.
+abbrev pub same_key : Key → Key → Bool
+same_key one other = list_eq eqb one other
+
+-- `prefix` starts `key`.
+abbrev pub is_prefix : Key → Key → Bool
+is_prefix [] _ = true
+is_prefix (_ ∷ _) [] = false
+is_prefix (x ∷ xs) (y ∷ ys) = eqb x y && is_prefix xs ys
+
+-- The piece is empty, or starts with the first byte of the key.
+abbrev pub heads : Key → Key → Bool
+heads [] _ = true
+heads (_ ∷ _) [] = false
+heads (x ∷ _) (y ∷ _) = eqb x y
+
+-- How many bytes the two start with alike.
+abbrev pub common : Key → Key → ℕ
+common [] _ = 0
+common (_ ∷ _) [] = 0
+common (x ∷ xs) (y ∷ ys) = cond (eqb x y) (suc (common xs ys)) 0
+
+mod _ {V : Type 0} where
+  abbrev pub is_some : Option V → Bool
+  is_some None = false
+  is_some (Some _) = true
+
+  abbrev pub tree_of : Option (Tree V) → Tree V
+  tree_of None = leaf
+  tree_of (Some t) = t
+
+  -- The trie with no key.
+  abbrev pub empty : Tree V
+  empty = node [] None leaf leaf
+
+  -- What the tree maps a key to. The key goes to the first sibling whose piece it shares its first byte with; if the
+  -- piece does not start the key, the key has no value; else the value is here if the key ends with the piece, or
+  -- else the rest of the key is looked up among the children.
+  abbrev pub lookup : Tree V → Key → Option V
+  lookup leaf _ = None
+  lookup (node piece value child next) key =
+      cond (heads piece key)
+        (cond (is_prefix piece key)
+          (cond (eqb (length piece) (length key)) value (lookup child (drop (length piece) key)))
+          None)
+        (lookup next key)
+
+  -- The number of values in the tree.
+  abbrev pub count : Tree V → ℕ
+  count leaf = 0
+  count (node _ value child next) = cond (is_some value) 1 0 + count child + count next
+
+  -- The number of nodes, for the measures of the recursions.
+  abbrev pub size : Tree V → ℕ
+  size leaf = 0
+  size (node _ _ child next) = suc (size child + size next)
+
+  -- Of the first `n` bytes of `key` and the shorter prefixes, the longest that has a value: its length.
+  abbrev pub ancestor_len_upto : Tree V → Key → ℕ → Option ℕ
+  ancestor_len_upto t key zero = cond (is_some (lookup t (take zero key))) (Some zero) None
+  ancestor_len_upto t key (suc n) =
+      cond (is_some (lookup t (take (suc n) key))) (Some (suc n)) (ancestor_len_upto t key n)
+
+  -- The length of the longest key with a value that is a prefix of `key`, `key` itself included.
+  abbrev pub ancestor_len : Tree V → Key → Option ℕ
+  ancestor_len t key = ancestor_len_upto t key (length key)
+
+  -- The value of that key.
+  abbrev pub ancestor_value : Tree V → Key → Option V
+  ancestor_value t key = elim (ancestor_len t key) [
+    | None ↦ None
+    | Some n ↦ lookup t (take n key)
+  ]
+
+-- A list of keys holds this one.
+abbrev pub member : Key → List Key → Bool
+member _ [] = false
+member k (j ∷ js) = same_key k j || member k js
+
+-- No key is twice in the list.
+abbrev pub distinct : List Key → Bool
+distinct [] = true
+distinct (k ∷ ks) = not (member k ks) && distinct ks
+
+-- The keys, each with `p` in front.
+abbrev pub prefixed : Key → List Key → List Key
+prefixed _ [] = []
+prefixed p (k ∷ ks) = (p ++ k) ∷ prefixed p ks
+
+mod _ {V : Type 0} where
+  abbrev pub is_node : Tree V → Bool
+  is_node leaf = false
+  is_node (node _ _ _ _) = true
+
+  -- The chain has at least two nodes: a node and a next sibling.
+  abbrev pub several : Tree V → Bool
+  several leaf = false
+  several (node _ _ _ nx) = is_node nx
+
+  -- No node of the chain has a piece that starts with the byte `b`.
+  abbrev pub free : ℕ → Tree V → Bool
+  free _ leaf = true
+  free b (node p _ _ nx) = not (heads p [ b ]) && free b nx
+
+  -- The shape that the code keeps below the root: no piece is empty, siblings start with different bytes, and a node
+  -- without a value has at least two children.
+  abbrev pub shaped : Tree V → Bool
+  shaped leaf = true
+  shaped (node [] _ _ _) = false
+  shaped (node (x ∷ _) v ch nx) = (is_some v || several ch) && free x nx && shaped ch && shaped nx
+
+  -- The keys that have a value, as the tree holds them: a node's own, those of its children, those of its siblings.
+  abbrev pub keys : Tree V → List Key
+  keys leaf = []
+  keys (node p v ch nx) = cond (is_some v) [ p ] [] ++ (prefixed p (keys ch) ++ keys nx)
+
+  -- The tree with each value replaced by `tt`: what the shape and the count depend on.
+  abbrev pub strip_value : Option V → Option ⊤
+  strip_value None = None
+  strip_value (Some _) = Some tt
+
+  abbrev pub strip : Tree V → Tree ⊤
+  strip leaf = leaf
+  strip (node p v ch nx) = node p (strip_value v) (strip ch) (strip nx)
+
+  -- A node with no value and no children, which `remove` takes out of its chain.
+  abbrev pub dead : Tree V → Bool
+  dead leaf = false
+  dead (node _ v ch _) = not (is_some v) && not (is_node ch)
+
+  abbrev pub next_of : Tree V → Tree V
+  next_of leaf = leaf
+  next_of (node _ _ _ nx) = nx
+
+  -- The chain without its first node, if that is dead.
+  abbrev pub unlink : Tree V → Tree V
+  unlink t = cond (dead t) (next_of t) t
+
+  -- A node with no value and one child is joined to that child.
+  abbrev pub merge_with : Key → Option V → Tree V → Tree V → Tree V
+  merge_with p v nx leaf = node p v leaf nx
+  merge_with p v nx (node q w c2 n2) =
+      cond (is_some v || is_node n2) (node p v (node q w c2 n2) nx) (node (p ++ q) w c2 nx)
+
+  abbrev pub merged : Tree V → Tree V
+  merged leaf = leaf
+  merged (node p v ch nx) = merge_with p v nx ch
+
+  -- The chain after `remove` of `key`, as the code changes it. Its first node may be dead.
+  abbrev pub removed : Tree V → Key → Tree V
+  removed leaf _ = leaf
+  removed (node p v ch nx) key =
+      cond (heads p key)
+        (cond (is_prefix p key)
+          (cond (eqb (length p) (length key))
+            (merged (node p None ch nx))
+            (merged (node p v (unlink (removed ch (drop (length p) key))) nx)))
+          (node p v ch nx))
+        (node p v ch (unlink (removed nx key)))
+
+-- A length found further down, after `d` bytes, or else `b`.
+abbrev pub combine : Option ℕ → ℕ → Option ℕ → Option ℕ
+combine None _ b = b
+combine (Some m) d _ = Some (d + m)
+
+mod _ {V : Type 0} where
+  -- What `get_ancestor_len` finds by walking down once: the rest `r` of the key is looked for among the chain, after
+  -- `d` bytes, and `b` is the longest key with a value found above.
+  abbrev pub walk : Tree V → Key → ℕ → Option ℕ → Option ℕ
+  walk leaf _ _ b = b
+  walk (node p v ch nx) r d b =
+      cond (heads p r)
+        (cond (is_prefix p r)
+          (cond (eqb (length p) (length r))
+            (cond (is_some v) (Some (d + length p)) b)
+            (walk ch (drop (length p) r) (d + length p) (cond (is_some v) (Some (d + length p)) b)))
+          b)
+        (walk nx r d b)

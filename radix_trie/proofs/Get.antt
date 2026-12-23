@@ -1,0 +1,107 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Looking a key up: the code walks the tree as `lookup` does.
+from RattleGenerated.Prelude use ThisTarget
+mod Get ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-PartialEq-for-u8-eq as u8_eq
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.radix_trie.crate.needs use impl-Trie-V-len-returns-goal, impl-Trie-V-len-returns-clause-unnamed-2-goal,
+    impl-Trie-V-len-returns-clause-unnamed-3-goal, impl-Trie-V-is_empty-returns-goal,
+    chain_get-returns-then-not-starts_with-goal, chain_get-returns-then-p-len-goal, chain_get-returns-goal
+from Rattle.radix_trie.specs use Key, is_prefix, lookup, heads
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, take, drop, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌, ◌≤◌,
+    ◌≡◌
+from Rattle.radix_trie.specs.Keys use count_keys, root_distinct, root_exact
+from Rattle.radix_trie.specs use tree_of, node, leaf
+from RattleGenerated.Prelude use eqb
+from std.Path use ap
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub starts_is_prefix : (eq : ℕ → ℕ → Bool) → ((a b : ℕ) → eq a b ≡ eqb a b) → (key prefix : Key)
+    → starts_with eq key prefix ≡ is_prefix prefix key
+starts_is_prefix _ _ _ [] = refl
+starts_is_prefix _ _ [] (_ ∷ _) = refl
+starts_is_prefix eq same (y ∷ ys) (x ∷ xs) =
+    let rest : list_eq eq xs (take (length xs) ys) ≡ is_prefix xs ys = starts_is_prefix eq same ys xs in
+    grind only (same x y, rest)
+
+pub chain_get-returns-then-not-starts_with {𝓁} : chain_get-returns-then-not-starts_with-goal {𝓁}
+chain_get-returns-then-not-starts_with _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let at = known.fields_of-node.is in
+    rw at (grind only (hd, pre))
+
+pub chain_get-returns-then-p-len {𝓁} : chain_get-returns-then-p-len-goal {𝓁}
+chain_get-returns-then-p-len _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let at = known.fields_of-node.is in
+    let lens : length piece ≡ length key =
+        sym known.len-p.ensures.value ∙ known.if-p-len.is ∙ known.len.ensures.value in
+    let e : eqb (length piece) (length key) ≡ true = grind only (lens) in
+    rw at (rw (hd, pre, e) known.slot_ref.ensures.value)
+
+pub chain_get-returns {𝓁} : chain_get-returns-goal {𝓁}
+chain_get-returns _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key.now in
+    let same : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pre : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym same) ∙ sym known.starts_with.ensures.value
+        ∙ known.if-not-starts_with.is in
+    let hd : heads piece key ≡ true =
+        let same1 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+        sym (ap (λ p. heads p key) same1) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let at = known.fields_of-node.is in
+    let e : eqb (length piece) (length key) ≡ false =
+        grind only (known.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+    elim known.match-child.branch [
+      | inl way ↦ rw (way.value-is, at, way.in-None-child.is, hd, pre, e) refl
+      | inr way ↦
+          let below = way.chain_get-in-Some.ensures.value in
+          let dropped : way.index.result.now ≡ drop (length piece) key =
+              way.index.ensures.value ∙ ap (λ n. drop n key) known.len-p.ensures.value in
+          rw (way.value-is, at, way.in-Some-child.is, hd, pre, e)
+            (rw (way.deref-child.ensures.value, dropped) at below)
+    ]
+
+pub impl-Trie-V-len-returns {𝓁} : impl-Trie-V-len-returns-goal {𝓁}
+impl-Trie-V-len-returns _ known =
+    rw known.fields_of-self.is (known.invariant_of-self.counted ∙ count_keys (node [] known.fields_of-self.value (tree_of known.fields_of-self.children) leaf))
+
+pub impl-Trie-V-len-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-len-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-len-returns-clause-unnamed-2 _ known =
+    rw known.fields_of-self.is
+      (root_distinct known.fields_of-self.value (tree_of known.fields_of-self.children) known.invariant_of-self.shaped)
+
+pub impl-Trie-V-len-returns-clause-unnamed-3 {𝓁} : impl-Trie-V-len-returns-clause-unnamed-3-goal {𝓁}
+impl-Trie-V-len-returns-clause-unnamed-3 _ known = λ k.
+    rw known.fields_of-self.is
+      (root_exact known.fields_of-self.value (tree_of known.fields_of-self.children) known.invariant_of-self.shaped k)
+
+pub impl-Trie-V-is_empty-returns {𝓁} : impl-Trie-V-is_empty-returns-goal {𝓁}
+impl-Trie-V-is_empty-returns _ known =
+    ap (λ n. eqb n 0) (rw known.fields_of-self.is (known.invariant_of-self.counted ∙ count_keys (node [] known.fields_of-self.value (tree_of known.fields_of-self.children) leaf)))

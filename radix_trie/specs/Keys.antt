@@ -1,0 +1,257 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The keys of a shaped tree are exactly those that have a value, and each is there once. So `count`, which `len`
+-- gives, is the number of keys that have a value.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, count, distinct, free, heads, is_node, is_prefix, is_some, keys, leaf, lookup, member, node, prefixed,
+    same_key, several, shaped, strip, strip_value
+from Rattle.radix_trie.specs.Lemmas use bool_cases, heads_of_prefix, prefix_refl, prefix_whole, same_key_eq, same_key_refl
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, true, ℕ, ⊤, ◌&&◌, ◌+◌,
+    ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop_of_length-le, lengths
+from std.List use append-nil
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub same_append : (p k j : Key) → same_key k (p ++ j) ≡ (is_prefix p k && same_key (drop (length p) k) j)
+same_append [] k j = grind
+same_append (_ ∷ _) [] _ = refl
+same_append (x ∷ xs) (y ∷ ys) j = grind (same_append xs ys j)
+
+pub member_append : (k : Key) (a b : List Key) → member k (a ++ b) ≡ (member k a || member k b)
+member_append _ [] _ = refl
+member_append k (j ∷ js) b = grind (member_append k js b)
+
+pub member_prefixed : (p k : Key) (ks : List Key)
+    → member k (prefixed p ks) ≡ (is_prefix p k && member (drop (length p) k) ks)
+member_prefixed p k [] = grind
+member_prefixed p k (j ∷ js) = grind (same_append p k j, member_prefixed p k js)
+
+pub prefix_append : (p j : Key) → is_prefix p (p ++ j) ≡ true
+prefix_append [] _ = refl
+prefix_append (x ∷ xs) j = grind (prefix_append xs j)
+
+pub drop_append : (p j : Key) → drop (length p) (p ++ j) ≡ j
+drop_append [] j = grind
+drop_append (x ∷ xs) j = grind (drop_append xs j)
+
+pub drop_whole : (p : Key) → drop (length p) p ≡ []
+drop_whole p = drop_of_length-le p {i = length p} (omega)
+
+pub heads_one : (y : ℕ) (ys k : Key) → heads (y ∷ ys) k ≡ heads [ y ] k
+heads_one _ _ [] = refl
+heads_one _ _ (_ ∷ _) = refl
+
+pub prefixed_nil : (ks : List Key) → prefixed [] ks ≡ ks
+prefixed_nil [] = refl
+prefixed_nil (k ∷ ks) = ap (λ r. k ∷ r) (prefixed_nil ks)
+
+-- A key that starts with a byte that no node of the chain starts with is no key of the chain.
+pub free_none : {V : Type 0} (x : ℕ) (k : Key) (t : Tree V) → shaped t ≡ true → free x t ≡ true
+    → heads [ x ] k ≡ true → member k (keys t) ≡ false
+free_none _ _ leaf _ _ _ = refl
+free_none _ _ (node [] _ _ _) bad _ _ = absurd (grind only (bad))
+free_none _ [] (node (_ ∷ _) _ _ _) _ _ bad = absurd (grind only (bad))
+free_none x (z ∷ zs) (node (y ∷ ys) v ch nx) sh fr hk =
+    let rest = free_none x (z ∷ zs) nx (grind only (sh)) (grind only (fr)) hk in
+    let ma = member_append (z ∷ zs) (cond (is_some v) [ y ∷ ys ] []) (prefixed (y ∷ ys) (keys ch) ++ keys nx) in
+    let mb = member_append (z ∷ zs) (prefixed (y ∷ ys) (keys ch)) (keys nx) in
+    let mp = member_prefixed (y ∷ ys) (z ∷ zs) (keys ch) in
+    let apart : eqb z y ≡ false = grind only (fr, hk) in
+    let ns : same_key (z ∷ zs) (y ∷ ys) ≡ false = grind only (apart) in
+    let np : is_prefix (y ∷ ys) (z ∷ zs) ≡ false = grind only (apart) in
+    elim (bool_cases (is_some v)) [
+      | inl sv ↦ grind only (ma, mb, mp, ns, np, rest, sv)
+      | inr sv ↦ grind only (ma, mb, mp, ns, np, rest, sv)
+    ]
+
+-- The empty key is no key below the root.
+pub nil_none : {V : Type 0} (t : Tree V) → shaped t ≡ true → member [] (keys t) ≡ false
+nil_none leaf _ = refl
+nil_none (node [] _ _ _) bad = absurd (grind only (bad))
+nil_none (node (y ∷ ys) v ch nx) sh =
+    let rest = nil_none nx (grind only (sh)) in
+    let ma = member_append [] (cond (is_some v) [ y ∷ ys ] []) (prefixed (y ∷ ys) (keys ch) ++ keys nx) in
+    let mb = member_append [] (prefixed (y ∷ ys) (keys ch)) (keys nx) in
+    let mp = member_prefixed (y ∷ ys) [] (keys ch) in
+    elim (bool_cases (is_some v)) [
+      | inl sv ↦ grind only (ma, mb, mp, rest, sv)
+      | inr sv ↦ grind only (ma, mb, mp, rest, sv)
+    ]
+
+-- The members of `keys t` are the keys that `lookup` gives a value.
+pub keys_exact : {V : Type 0} (t : Tree V) (k : Key) → shaped t ≡ true → member k (keys t) ≡ is_some (lookup t k)
+keys_exact leaf _ _ = refl
+keys_exact (node [] _ _ _) _ bad = absurd (grind only (bad))
+keys_exact (node (y ∷ ys) v ch nx) k sh =
+    let ma = member_append k (cond (is_some v) [ y ∷ ys ] []) (prefixed (y ∷ ys) (keys ch) ++ keys nx) in
+    let mb = member_append k (prefixed (y ∷ ys) (keys ch)) (keys nx) in
+    let mp = member_prefixed (y ∷ ys) k (keys ch) in
+    let parts : member k (keys (node (y ∷ ys) v ch nx))
+          ≡ ((is_some v && same_key k (y ∷ ys))
+            || ((is_prefix (y ∷ ys) k && member (drop (length (y ∷ ys)) k) (keys ch)) || member k (keys nx))) =
+        elim (bool_cases (is_some v)) [
+          | inl sv ↦ grind only (ma, mb, mp, sv)
+          | inr sv ↦ grind only (ma, mb, mp, sv)
+        ] in
+    elim (bool_cases (heads (y ∷ ys) k)) [
+      | inr h ↦
+          let np : is_prefix (y ∷ ys) k ≡ false = elim (bool_cases (is_prefix (y ∷ ys) k)) [
+            | inl x ↦ absurd (grind only (h, heads_of_prefix (y ∷ ys) k x))
+            | inr x ↦ x
+          ] in
+          let ns : same_key k (y ∷ ys) ≡ false = elim (bool_cases (same_key k (y ∷ ys))) [
+            | inl x ↦
+                let e : k ≡ y ∷ ys = same_key_eq k (y ∷ ys) x in
+                let hp = heads_of_prefix (y ∷ ys) (y ∷ ys) (prefix_refl (y ∷ ys)) in
+                absurd (grind only (h, e, hp))
+            | inr x ↦ x
+          ] in
+          let rest = keys_exact nx k (grind only (sh)) in
+          grind only (parts, np, ns, h, rest)
+      | inl h ↦
+          let off : member k (keys nx) ≡ false =
+              free_none y k nx (grind only (sh)) (grind only (sh)) (sym (heads_one y ys k) ∙ h) in
+          elim (bool_cases (is_prefix (y ∷ ys) k)) [
+            | inl pre ↦ elim (bool_cases (eqb (length (y ∷ ys)) (length k))) [
+                | inl l ↦
+                    let e : y ∷ ys ≡ k = prefix_whole (y ∷ ys) k pre (grind only (l)) in
+                    let s : same_key k (y ∷ ys) ≡ true =
+                        subst (λ j. same_key j (y ∷ ys) ≡ true) e (same_key_refl (y ∷ ys)) in
+                    let d : drop (length (y ∷ ys)) k ≡ [] = drop_of_length-le k {i = length (y ∷ ys)} (grind only (l)) in
+                    let below : member [] (keys ch) ≡ false = nil_none ch (grind only (sh)) in
+                    grind only (parts, h, pre, l, s, d, below, off)
+                | inr l ↦
+                    let ns : same_key k (y ∷ ys) ≡ false = elim (bool_cases (same_key k (y ∷ ys))) [
+                      | inl x ↦ absurd (grind only (l, same_key_eq k (y ∷ ys) x))
+                      | inr x ↦ x
+                    ] in
+                    let rest = keys_exact ch (drop (length (y ∷ ys)) k) (grind only (sh)) in
+                    grind only (parts, h, pre, l, ns, rest, off)
+              ]
+            | inr pre ↦
+                let ns : same_key k (y ∷ ys) ≡ false = elim (bool_cases (same_key k (y ∷ ys))) [
+                  | inl x ↦
+                      let e : k ≡ y ∷ ys = same_key_eq k (y ∷ ys) x in
+                      absurd (grind only (pre, e, prefix_refl (y ∷ ys)))
+                  | inr x ↦ x
+                ] in
+                grind only (parts, h, pre, ns, off)
+          ]
+    ]
+
+pub prefixed_distinct : (p : Key) (ks : List Key) → distinct ks ≡ true → distinct (prefixed p ks) ≡ true
+prefixed_distinct _ [] _ = refl
+prefixed_distinct p (k ∷ ks) d =
+    let m = member_prefixed p (p ++ k) ks in
+    let rest = prefixed_distinct p ks (grind only (d)) in
+    grind only (d, m, prefix_append p k, drop_append p k, rest)
+
+pub distinct_append : (a b : List Key) → distinct a ≡ true → distinct b ≡ true
+    → ((k : Key) → member k a ≡ true → member k b ≡ false) → distinct (a ++ b) ≡ true
+distinct_append [] _ _ db _ = db
+distinct_append (k ∷ ks) b da db apart =
+    let rest = distinct_append ks b (grind only (da)) db (λ j. λ m. apart j (grind only (m))) in
+    let mine : member k b ≡ false = apart k (grind only (same_key_refl k)) in
+    grind only (da, rest, mine, member_append k ks b)
+
+-- No key of `keys t` is there twice.
+pub keys_distinct : {V : Type 0} (t : Tree V) → shaped t ≡ true → distinct (keys t) ≡ true
+keys_distinct leaf _ = refl
+keys_distinct (node [] _ _ _) bad = absurd (grind only (bad))
+keys_distinct (node (y ∷ ys) v ch nx) sh =
+    let apart : (k : Key) → member k (prefixed (y ∷ ys) (keys ch)) ≡ true → member k (keys nx) ≡ false = λ k. λ m.
+        let pre : is_prefix (y ∷ ys) k ≡ true = grind only (m, member_prefixed (y ∷ ys) k (keys ch)) in
+        free_none y k nx (grind only (sh)) (grind only (sh))
+          (sym (heads_one y ys k) ∙ heads_of_prefix (y ∷ ys) k pre) in
+    let bc : distinct (prefixed (y ∷ ys) (keys ch) ++ keys nx) ≡ true =
+        distinct_append (prefixed (y ∷ ys) (keys ch)) (keys nx)
+          (prefixed_distinct (y ∷ ys) (keys ch) (keys_distinct ch (grind only (sh))))
+          (keys_distinct nx (grind only (sh))) apart in
+    elim (bool_cases (is_some v)) [
+      | inr sv ↦ grind only (sv, bc)
+      | inl sv ↦
+          let mp = member_prefixed (y ∷ ys) (y ∷ ys) (keys ch) in
+          let below : member [] (keys ch) ≡ false = nil_none ch (grind only (sh)) in
+          let inb : member (y ∷ ys) (prefixed (y ∷ ys) (keys ch)) ≡ false =
+              grind only (mp, drop_whole (y ∷ ys), below) in
+          let inc : member (y ∷ ys) (keys nx) ≡ false =
+              free_none y (y ∷ ys) nx (grind only (sh)) (grind only (sh)) (grind) in
+          let both = member_append (y ∷ ys) (prefixed (y ∷ ys) (keys ch)) (keys nx) in
+          grind only (sv, bc, inb, inc, both)
+    ]
+
+pub length_prefixed : (p : Key) (ks : List Key) → length (prefixed p ks) ≡ length ks
+length_prefixed _ [] = refl
+length_prefixed p (_ ∷ ks) = grind (length_prefixed p ks)
+
+-- `count` is the number of the keys.
+pub count_keys : {V : Type 0} (t : Tree V) → count t ≡ length (keys t)
+count_keys leaf = refl
+count_keys (node p v ch nx) =
+    let a = count_keys ch in
+    let b = count_keys nx in
+    let c = length_prefixed p (keys ch) in
+    elim (bool_cases (is_some v)) [
+      | inl sv ↦ grind (lengths, a, b, c, sv)
+      | inr sv ↦ grind (lengths, a, b, c, sv)
+    ]
+
+mod _ {V : Type 0} (v : Option V) (ch : Tree V) (sh : shaped ch ≡ true) where
+  -- The same for the root, whose piece is empty.
+  pub root_exact : (k : Key) → member k (keys (node [] v ch leaf)) ≡ is_some (lookup (node [] v ch leaf) k)
+  root_exact k =
+      let ma = member_append k (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []) in
+      let pn = prefixed_nil (keys ch) in
+      let an = append-nil (keys ch) in
+      elim k as (λ j. member j (keys (node [] v ch leaf)) ≡ is_some (lookup (node [] v ch leaf) j)) [
+        | [] ↦
+            let below = nil_none ch sh in
+            elim (bool_cases (is_some v)) [
+              | inl sv ↦ grind (sv, below, pn, an, member_append [] (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []))
+              | inr sv ↦ grind (sv, below, pn, an, member_append [] (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []))
+            ]
+        | z ∷ zs ↦
+            let rest = keys_exact ch (z ∷ zs) sh in
+            elim (bool_cases (is_some v)) [
+              | inl sv ↦ grind (sv, rest, pn, an, member_append (z ∷ zs) (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []))
+              | inr sv ↦ grind (sv, rest, pn, an, member_append (z ∷ zs) (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []))
+            ]
+      ]
+
+  pub root_distinct : distinct (keys (node [] v ch leaf)) ≡ true
+  root_distinct =
+      let pn = prefixed_nil (keys ch) in
+      let an = append-nil (keys ch) in
+      let d = keys_distinct ch sh in
+      let below = nil_none ch sh in
+      elim (bool_cases (is_some v)) [
+        | inl sv ↦ grind (sv, pn, an, d, below)
+        | inr sv ↦ grind (sv, pn, an, d)
+      ]
+
+-- The shape and the count don't depend on the values.
+pub some_strip : {V : Type 0} (v : Option V) → is_some (strip_value v) ≡ is_some v
+some_strip None = refl
+some_strip (Some _) = refl
+
+pub count_strip : {V : Type 0} (t : Tree V) → count (strip t) ≡ count t
+count_strip leaf = refl
+count_strip (node p v ch nx) = grind (some_strip v, count_strip ch, count_strip nx)
+
+pub free_strip : {V : Type 0} (b : ℕ) (t : Tree V) → free b (strip t) ≡ free b t
+free_strip _ leaf = refl
+free_strip b (node p v ch nx) = grind (free_strip b nx)
+
+pub several_strip : {V : Type 0} (t : Tree V) → several (strip t) ≡ several t
+several_strip leaf = refl
+several_strip (node _ _ _ leaf) = refl
+several_strip (node _ _ _ (node _ _ _ _)) = refl
+
+pub shaped_strip : {V : Type 0} (t : Tree V) → shaped (strip t) ≡ shaped t
+shaped_strip leaf = refl
+shaped_strip (node [] _ _ _) = refl
+shaped_strip (node (x ∷ xs) v ch nx) =
+    grind (some_strip v, several_strip ch, free_strip x nx, shaped_strip ch, shaped_strip nx)

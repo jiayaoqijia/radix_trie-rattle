@@ -1,0 +1,262 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `remove` does to a shaped chain: the key has no value afterwards, every other key keeps its own, the shape
+-- stays, and the count goes down by one if the key had a value.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, count, dead, free, heads, is_node, is_prefix, is_some, leaf, lookup, merge_with, merged, next_of,
+    node, removed, same_key, several, shaped, unlink
+from Rattle.radix_trie.specs.Lemmas use
+    bool_cases, found_below, found_here, found_past, heads_of_prefix, prefix_len, prefix_refl, prefix_same,
+    prefix_whole, same_key_eq, same_key_refl, split_same
+from Rattle.radix_trie.specs.Keys use free_none, heads_one, keys_exact, drop_append
+from Rattle.radix_trie.specs.Shape use free_of_shaped, shaped_of, shaped_parts
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, take, true, ℕ, ◌&&◌,
+    ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use length-drop, lengths
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub take_append : (p q : Key) → take (length p) (p ++ q) ≡ p
+take_append [] q = grind
+take_append (x ∷ xs) q = grind (take_append xs q)
+
+mod _ {V : Type 0} where
+  pub none_of : (o : Option V) → is_some o ≡ false → o ≡ None
+  none_of None _ = refl
+  none_of (Some _) bad = absurd (grind only (bad))
+
+  pub cond_both : (b : Bool) (o : Option V) → cond b o o ≡ o
+  cond_both true _ = refl
+  cond_both false _ = refl
+
+  -- A key that starts with a byte that no node of the chain starts with has no value there.
+  pub free_lookup : (x : ℕ) (k : Key) (t : Tree V) → shaped t ≡ true → free x t ≡ true → heads [ x ] k ≡ true
+      → lookup t k ≡ None
+  free_lookup x k t sh fr hk = none_of (lookup t k) (sym (keys_exact t k sh) ∙ free_none x k t sh fr hk)
+
+  -- A dead node holds nothing that its next siblings don't.
+  pub dead_lookup : (x : ℕ) (xs : Key) (nx : Tree V) (k : Key) → free x nx ≡ true → shaped nx ≡ true
+      → lookup (node (x ∷ xs) None leaf nx) k ≡ lookup nx k
+  dead_lookup x xs nx k fr sh = elim (bool_cases (heads (x ∷ xs) k)) [
+    | inl h ↦
+        let none = free_lookup x k nx sh fr (sym (heads_one x xs k) ∙ h) in
+        elim (bool_cases (is_prefix (x ∷ xs) k)) [
+          | inl pre ↦ elim (bool_cases (eqb (length (x ∷ xs)) (length k))) [
+              | inl l ↦ grind only (h, pre, l, none)
+              | inr l ↦ grind only (h, pre, l, none)
+            ]
+          | inr pre ↦ grind only (h, pre, none)
+        ]
+    | inr h ↦ grind only (h)
+  ]
+
+  pub unlink_lookup : (x : ℕ) (xs : Key) (v : Option V) (ch nx : Tree V) (k : Key) → free x nx ≡ true
+      → shaped nx ≡ true → lookup (unlink (node (x ∷ xs) v ch nx)) k ≡ lookup (node (x ∷ xs) v ch nx) k
+  unlink_lookup x xs None leaf nx k fr sh = sym (dead_lookup x xs nx k fr sh)
+  unlink_lookup _ _ None (node _ _ _ _) _ _ _ _ = refl
+  unlink_lookup _ _ (Some _) _ _ _ _ _ = refl
+
+  pub unlink_free : (b : ℕ) (q : Key) (v : Option V) (ch nx : Tree V) → free b (node q v ch nx) ≡ true
+      → free b (unlink (node q v ch nx)) ≡ true
+  unlink_free b q None leaf nx f = grind only (f)
+  unlink_free _ _ None (node _ _ _ _) _ f = f
+  unlink_free _ _ (Some _) _ _ f = f
+
+  pub unlink_count : (q : Key) (v : Option V) (ch nx : Tree V) → count (unlink (node q v ch nx)) ≡ count (node q v ch nx)
+  unlink_count q None leaf nx = grind
+  unlink_count _ None (node _ _ _ _) _ = refl
+  unlink_count _ (Some _) _ _ = refl
+
+  -- A node that has a value or several children stays in its chain.
+  pub keep_unlink : (q : Key) (v : Option V) (ch nx : Tree V) → (is_some v || several ch) ≡ true
+      → unlink (node q v ch nx) ≡ node q v ch nx
+  keep_unlink _ (Some _) _ _ _ = refl
+  keep_unlink _ None leaf _ bad = absurd (grind only (bad))
+  keep_unlink _ None (node _ _ _ _) _ _ = refl
+
+  pub free_of_shaped' : (x : ℕ) (xs : Key) (b : ℕ) (nx : Tree V) → free x nx ≡ true → heads (x ∷ xs) [ b ] ≡ true
+      → free b nx ≡ true
+  free_of_shaped' x xs b nx fr hb = subst (λ y. free y nx ≡ true) (grind only (hb)) fr
+
+  -- Joining a node to its only child, and taking it out if it is dead, keeps what the chain holds, its shape and
+  -- its count.
+  pub tidy_lookup : (x : ℕ) (xs : Key) (v : Option V) (ch nx : Tree V) → free x nx ≡ true → shaped ch ≡ true
+      → shaped nx ≡ true → (k : Key)
+      → lookup (unlink (merged (node (x ∷ xs) v ch nx))) k ≡ lookup (node (x ∷ xs) v ch nx) k
+  tidy_lookup x xs v leaf nx fr _ sn k = unlink_lookup x xs v leaf nx k fr sn
+  tidy_lookup x xs (Some u) (node q w c2 n2) nx fr _ sn k = unlink_lookup x xs (Some u) (node q w c2 n2) nx k fr sn
+  tidy_lookup x xs None (node q w c2 (node r y c3 n3)) nx fr _ sn k =
+      unlink_lookup x xs None (node q w c2 (node r y c3 n3)) nx k fr sn
+  tidy_lookup x xs None (node q w c2 leaf) nx fr sc sn k =
+      let parts = shaped_parts q w c2 leaf sc in
+      let p = x ∷ xs in
+      let tk : take (length p) (p ++ q) ≡ p = take_append p q in
+      let dk : drop (length p) (p ++ q) ≡ q = drop_append p q in
+      let inside : length p < length (p ++ q) = grind (lengths, parts.0) in
+      let split = split_same (p ++ q) (length p) w c2 nx (grind) inside k in
+      unlink_lookup x (xs ++ q) w c2 nx k fr sn ∙ sym (rw (take_append xs q, dk) at split)
+
+  pub tidy_shape : (x : ℕ) (xs : Key) (v : Option V) (ch nx : Tree V) → free x nx ≡ true → shaped ch ≡ true
+      → shaped nx ≡ true → shaped (unlink (merged (node (x ∷ xs) v ch nx))) ≡ true
+  tidy_shape x xs None leaf nx fr _ sn = sn
+  tidy_shape x xs (Some u) leaf nx fr _ sn = shaped_of (x ∷ xs) (Some u) leaf nx (grind) refl refl sn
+      (λ b hb. free_of_shaped' x xs b nx fr hb)
+  tidy_shape x xs (Some u) (node q w c2 n2) nx fr sc sn = shaped_of (x ∷ xs) (Some u) (node q w c2 n2) nx (grind) refl sc sn
+      (λ b hb. free_of_shaped' x xs b nx fr hb)
+  tidy_shape x xs None (node q w c2 (node r y c3 n3)) nx fr sc sn =
+      shaped_of (x ∷ xs) None (node q w c2 (node r y c3 n3)) nx (grind) refl sc sn (λ b hb. free_of_shaped' x xs b nx fr hb)
+  tidy_shape x xs None (node q w c2 leaf) nx fr sc sn =
+      let parts = shaped_parts q w c2 leaf sc in
+      let joined : shaped (node (x ∷ (xs ++ q)) w c2 nx) ≡ true =
+          shaped_of (x ∷ (xs ++ q)) w c2 nx (grind) parts.1 parts.2 sn (λ b hb. free_of_shaped' x (xs ++ q) b nx fr hb) in
+      elim (bool_cases (is_some w)) [
+        | inl sw ↦ rw (keep_unlink (x ∷ (xs ++ q)) w c2 nx (grind only (sw))) joined
+        | inr sw ↦ rw (keep_unlink (x ∷ (xs ++ q)) w c2 nx (grind only (sw, parts.1))) joined
+      ]
+
+  pub tidy_free : (b x : ℕ) (xs : Key) (v : Option V) (ch nx : Tree V) → free b (node (x ∷ xs) v ch nx) ≡ true
+      → free b (unlink (merged (node (x ∷ xs) v ch nx))) ≡ true
+  tidy_free b x xs v leaf nx f = unlink_free b (x ∷ xs) v leaf nx f
+  tidy_free b x xs (Some u) (node q w c2 n2) nx f = unlink_free b (x ∷ xs) (Some u) (node q w c2 n2) nx f
+  tidy_free b x xs None (node q w c2 (node r y c3 n3)) nx f = unlink_free b (x ∷ xs) None (node q w c2 (node r y c3 n3)) nx f
+  tidy_free b x xs None (node q w c2 leaf) nx f = unlink_free b (x ∷ (xs ++ q)) w c2 nx (grind only (f))
+
+  pub tidy_count : (p : Key) (v : Option V) (ch nx : Tree V)
+      → count (unlink (merged (node p v ch nx))) ≡ count (node p v ch nx)
+  tidy_count p v leaf nx = unlink_count p v leaf nx
+  tidy_count p (Some u) (node q w c2 n2) nx = unlink_count p (Some u) (node q w c2 n2) nx
+  tidy_count p None (node q w c2 (node r y c3 n3)) nx = unlink_count p None (node q w c2 (node r y c3 n3)) nx
+  tidy_count p None (node q w c2 leaf) nx = unlink_count (p ++ q) w c2 nx ∙ grind
+
+  -- The node's own key loses its value.
+  pub unset_at : (k : Key) (v : Option V) (ch nx : Tree V) (j : Key)
+      → lookup (node k None ch nx) j ≡ cond (same_key j k) None (lookup (node k v ch nx) j)
+  unset_at k v ch nx j = elim (bool_cases (same_key j k)) [
+    | inl s ↦
+        let e : j ≡ k = same_key_eq j k s in
+        let hk = heads_of_prefix k k (prefix_refl k) in
+        grind only (s, e, hk, prefix_refl k)
+    | inr s ↦ elim (bool_cases (is_prefix k j)) [
+        | inl pre ↦ elim (bool_cases (eqb (length k) (length j))) [
+            | inl l ↦
+                let e : k ≡ j = prefix_whole k j pre (grind only (l)) in
+                absurd (grind only (s, e, same_key_refl k))
+            | inr l ↦ grind only (s, pre, l)
+          ]
+        | inr pre ↦ grind only (s, pre)
+      ]
+  ]
+
+  pub unset_here : (p k : Key) (v : Option V) (ch nx : Tree V) → is_prefix p k ≡ true → length p ≡ length k
+      → (j : Key) → lookup (node p None ch nx) j ≡ cond (same_key j k) None (lookup (node p v ch nx) j)
+  unset_here p k v ch nx pre l = subst (λ q. (j : Key)
+        → lookup (node q None ch nx) j ≡ cond (same_key j k) None (lookup (node q v ch nx) j))
+      (sym (prefix_whole p k pre l)) (unset_at k v ch nx)
+
+  -- The key's value goes from a later sibling.
+  pub past_none : (p k : Key) (v : Option V) (ch nx nx' : Tree V) → heads p k ≡ false
+      → ((j : Key) → lookup nx' j ≡ cond (same_key j k) None (lookup nx j))
+      → (j : Key) → lookup (node p v ch nx') j ≡ cond (same_key j k) None (lookup (node p v ch nx) j)
+  past_none p k v ch nx nx' hk step j = elim (bool_cases (heads p j)) [
+    | inl h ↦ elim (bool_cases (same_key j k)) [
+        | inl s ↦ absurd (grind only (h, hk, same_key_eq j k s))
+        | inr s ↦ grind only (h, s)
+      ]
+    | inr h ↦ grind only (h, step j)
+  ]
+
+  -- The key's value goes from the children.
+  pub down_none : (p k : Key) (v : Option V) (ch ch' nx : Tree V) → is_prefix p k ≡ true
+      → eqb (length p) (length k) ≡ false
+      → ((j : Key) → lookup ch' j ≡ cond (same_key j (drop (length p) k)) None (lookup ch j))
+      → (j : Key) → lookup (node p v ch' nx) j ≡ cond (same_key j k) None (lookup (node p v ch nx) j)
+  down_none p k v ch ch' nx pre lk step j = elim (bool_cases (is_prefix p j)) [
+    | inl pj ↦
+        let hj = heads_of_prefix p j pj in
+        elim (bool_cases (eqb (length p) (length j))) [
+          | inl l ↦ elim (bool_cases (same_key j k)) [
+              | inl s ↦ absurd (grind only (l, lk, same_key_eq j k s))
+              | inr s ↦ grind only (hj, pj, l, s)
+            ]
+          | inr l ↦ grind only (hj, pj, l, step (drop (length p) j), prefix_same p j k pj pre)
+        ]
+    | inr pj ↦ elim (bool_cases (same_key j k)) [
+        | inl s ↦ absurd (grind only (pj, pre, same_key_eq j k s))
+        | inr s ↦ grind only (pj, s)
+      ]
+  ]
+
+  -- What `remove` does to a shaped chain, once a dead first node is taken out.
+  pub record Removal (t : Tree V) (key : Key) : Type 0 where
+    pub finds : (k : Key) → lookup (unlink (removed t key)) k ≡ cond (same_key k key) None (lookup t k)
+    pub shape : shaped (unlink (removed t key)) ≡ true
+    pub frees : (b : ℕ) → free b t ≡ true → free b (unlink (removed t key)) ≡ true
+    pub counts : count (unlink (removed t key)) + cond (is_some (lookup t key)) 1 0 ≡ count t
+
+  pub removal : (t : Tree V) (key : Key) → shaped t ≡ true → Removal t key
+  removal leaf key _ = record {
+      finds = λ k. sym (cond_both (same_key k key) None);
+      shape = refl;
+      frees = λ _ f. f;
+      counts = refl }
+  removal (node [] _ _ _) _ bad = absurd (grind only (bad))
+  removal (node (x ∷ xs) v ch nx) key sh =
+      let p = x ∷ xs in
+      let parts = shaped_parts p v ch nx sh in
+      let fr : free x nx ≡ true = grind only (sh) in
+      elim (bool_cases (heads p key)) [
+        | inr h ↦
+            let r = removal nx key parts.3 in
+            let nx' = unlink (removed nx key) in
+            let rm : removed (node p v ch nx) key ≡ node p v ch nx' = grind only (h) in
+            let rt : unlink (removed (node p v ch nx) key) ≡ node p v ch nx' =
+                ap unlink rm ∙ keep_unlink p v ch nx' parts.1 in
+            let lk : lookup (node p v ch nx) key ≡ lookup nx key = found_past p key v ch nx h in
+            record {
+              finds = λ k. rw rt (past_none p key v ch nx nx' h r.finds k);
+              shape = rw rt (shaped_of p v ch nx' (grind) parts.1 parts.2 (r.shape)
+                (λ b hb. r.frees b (free_of_shaped p v ch nx sh b hb)));
+              frees = λ b f. rw rt (grind only (f, r.frees b (grind only (f))));
+              counts = rw (rt, lk) (grind only (r.counts)) }
+        | inl h ↦ elim (bool_cases (is_prefix p key)) [
+            | inr np ↦
+                let rm : removed (node p v ch nx) key ≡ node p v ch nx = grind only (h, np) in
+                let rt : unlink (removed (node p v ch nx) key) ≡ node p v ch nx =
+                    ap unlink rm ∙ keep_unlink p v ch nx parts.1 in
+                let none : lookup (node p v ch nx) key ≡ None = grind only (h, np) in
+                record {
+                  finds = λ k. rw rt (elim (bool_cases (same_key k key)) [
+                    | inl s ↦ rw (same_key_eq k key s) (grind only (s, none))
+                    | inr s ↦ grind only (s)
+                  ]);
+                  shape = rw rt sh;
+                  frees = λ b f. rw rt f;
+                  counts = rw (rt, none) (grind) }
+            | inl pre ↦ elim (bool_cases (eqb (length p) (length key))) [
+                | inl l ↦
+                    let rt : removed (node p v ch nx) key ≡ merged (node p None ch nx) = grind only (h, pre, l) in
+                    let lk : lookup (node p v ch nx) key ≡ v = found_here p key v ch nx pre (grind only (l)) in
+                    record {
+                      finds = λ k. rw rt (tidy_lookup x xs None ch nx fr parts.2 parts.3 k
+                        ∙ unset_here p key v ch nx pre (grind only (l)) k);
+                      shape = rw rt (tidy_shape x xs None ch nx fr parts.2 parts.3);
+                      frees = λ b f. rw rt (tidy_free b x xs None ch nx f);
+                      counts = rw (rt, lk) (ap (λ n. n + cond (is_some v) 1 0) (tidy_count p None ch nx) ∙ grind) }
+                | inr l ↦
+                    let rest = drop (length p) key in
+                    let r = removal ch rest parts.2 in
+                    let ch' = unlink (removed ch rest) in
+                    let rt : removed (node p v ch nx) key ≡ merged (node p v ch' nx) = grind only (h, pre, l) in
+                    let lk : lookup (node p v ch nx) key ≡ lookup ch rest = found_below p key v ch nx pre l in
+                    record {
+                      finds = λ k. rw rt (tidy_lookup x xs v ch' nx fr r.shape parts.3 k
+                        ∙ down_none p key v ch ch' nx pre l r.finds k);
+                      shape = rw rt (tidy_shape x xs v ch' nx fr r.shape parts.3);
+                      frees = λ b f. rw rt (tidy_free b x xs v ch' nx (grind only (f)));
+                      counts = rw (rt, lk) (ap (λ n. n + cond (is_some (lookup ch rest)) 1 0) (tidy_count p v ch' nx)
+                        ∙ grind only (r.counts)) }
+              ]
+          ]
+      ]

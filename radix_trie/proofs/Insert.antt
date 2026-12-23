@@ -1,0 +1,369 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Inserting: each way that the code changes a node is one of the lemmas of `specs/Lemmas.antt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Insert ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.crate.needs use chain_insert-returns-clause-unnamed-4-goal,
+    common-loop-i-preserved-goal, common-returns-goal,
+    chain_insert-returns-then-not-heads-clause-unnamed-2-goal, chain_insert-returns-then-c-len-goal,
+    chain_insert-returns-then-c-len-clause-unnamed-2-goal, chain_insert-split_off-rest-allowed-goal,
+    chain_insert-split_off-tail-allowed-goal, chain_insert-split_off-allowed-goal,
+    chain_insert-returns-in-Some-2-goal, chain_insert-returns-in-Some-2-clause-unnamed-2-goal,
+    chain_insert-returns-then-c-len-2-clause-unnamed-2-goal, chain_insert-returns-goal, chain_insert-returns-clause-unnamed-2-goal,
+    impl-Trie-V-2-insert-returns-clause-unnamed-2-goal
+from Rattle.radix_trie.specs use Key, Tree, common, heads, is_prefix, leaf, lookup, node, same_key
+from Rattle.radix_trie.specs.Shape use split_shaped_here, split_shaped_apart
+from Rattle.radix_trie.specs.Lemmas use
+    common_end, common_full, common_le, common_some, common_step, common_stop, common_take, down, found_below, found_here,
+    found_past, heads_nonempty, past, prefix_take, set_here, single_is, split_same
+from native.List use length-take
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.alloc.specs.Lemmas.Global use never_panics
+from Rattle.radix_trie.specs use tree_of
+
+pub common-loop-i-preserved {𝓁} : common-loop-i-preserved-goal {𝓁}
+common-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let at_b : _ = known.element-b.is ∙ ap Some (sym known.if-a-b.is) in
+    let step = common_step a b known.loop-i.i known.element-a.value known.element-a.is at_b in
+    (grind only (known.i.is, known.if-i-len.is, known.len.ensures.value),
+      grind only (known.i.is, known.if-i-len-then-i-len.is, known.len-then-i-len.ensures.value),
+      rw known.i.is (grind only (inv.2, step)))
+
+pub common-returns {𝓁} : common-returns-goal {𝓁}
+common-returns known =
+    let inv = known.loop-i.invariant in
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let i = known.loop-i.i in
+    let stop : ((length a ≤ i) ⊎ (length b ≤ i))
+          ⊎ ((x : ℕ) × (y : ℕ) × (get_elem? a i ≡ Some x) × (get_elem? b i ≡ Some y) × (eqb x y ≡ false)) =
+        elim known.not-then-i-len.branch [
+      | inl way ↦ inl (inl (grind only (way.if-i-len.is, known.len.ensures.value)))
+      | inr (inl way) ↦ inl (inr (grind only (way.if-i-len-then-i-len.is, way.len-then-i-len.ensures.value)))
+      | inr (inr way) ↦ inr (way.element-a.value, way.element-b.value, way.element-a.is, way.element-b.is,
+            grind only (way.if-a-b.is))
+    ] in
+    grind only (inv.2, common_end a b i stop)
+
+pub chain_insert-returns-then-not-heads-clause-unnamed-2 {𝓁} :
+    chain_insert-returns-then-not-heads-clause-unnamed-2-goal {𝓁}
+chain_insert-returns-then-not-heads-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let k_is : known.deref-2.result.now ≡ key = grind only (known.deref-2.ensures.value) in
+    let hk : heads piece key ≡ false = grind only (known.heads.ensures.value, known.if-not-heads.is, p_is, k_is) in
+    λ k. rw (known.end-node, known.fields_of-node.is, known.in-None.is, known.new.ensures.value, known.single.ensures.value)
+      (past piece key known.fields_of-node.value known.args.value (tree_of known.fields_of-node.child) leaf
+        (node key (Some known.args.value) leaf leaf) hk (single_is key known.args.value) k)
+
+pub chain_insert-returns-then-c-len {𝓁} : chain_insert-returns-then-c-len-goal {𝓁}
+chain_insert-returns-then-c-len _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is, k_is) in
+    let lens : length piece ≡ length key =
+        grind only (known.len.ensures.value, known.if-c-len.is, known.len-then-c-len.ensures.value, known.if-c-len-then-c-len.is) in
+    let pre : is_prefix piece key ≡ true =
+        grind only (common_full piece key, c_is, known.len.ensures.value, known.if-c-len.is) in
+    rw (known.into_option.ensures.value, known.replace.ensures.value, known.fields_of-node.is)
+      (sym (found_here piece key _ _ _ pre lens))
+
+pub chain_insert-returns-then-c-len-clause-unnamed-2 {𝓁} : chain_insert-returns-then-c-len-clause-unnamed-2-goal {𝓁}
+chain_insert-returns-then-c-len-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is, k_is) in
+    let lens : length piece ≡ length key =
+        grind only (known.len.ensures.value, known.if-c-len.is, known.len-then-c-len.ensures.value, known.if-c-len-then-c-len.is) in
+    let pre : is_prefix piece key ≡ true =
+        grind only (common_full piece key, c_is, known.len.ensures.value, known.if-c-len.is) in
+    λ k. rw (known.end-node, known.replace.ensures.unnamed-2, known.fields_of-node.is)
+      (set_here piece key _ known.args.value _ _ pre lens k)
+
+pub chain_insert-split_off-rest-allowed {𝓁} : chain_insert-split_off-rest-allowed-goal {𝓁}
+chain_insert-split_off-rest-allowed _ known cause =
+    let p_is : known.deref-3.result.now ≡ known.fields_of-node.piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ known.args.key = grind only (known.deref-4.ensures.value) in
+    let le = common_le known.fields_of-node.piece known.args.key in
+    elim cause [
+      | inl short ↦ absurd (grind only (short, le.1, known.common-c.ensures.value, p_is, k_is))
+      | inr alloc ↦ absurd (never_panics {𝓁} alloc.1)
+    ]
+
+pub chain_insert-split_off-tail-allowed {𝓁} : chain_insert-split_off-tail-allowed-goal {𝓁}
+chain_insert-split_off-tail-allowed _ known cause =
+    let p_is : known.deref-3.result.now ≡ known.fields_of-node.piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ known.args.key = grind only (known.deref-4.ensures.value) in
+    let le = common_le known.fields_of-node.piece known.args.key in
+    elim cause [
+      | inl short ↦ absurd (grind only (short, le.0, known.common-c.ensures.value, p_is, k_is))
+      | inr alloc ↦ absurd (never_panics {𝓁} alloc.1)
+    ]
+
+pub chain_insert-split_off-allowed {𝓁} : chain_insert-split_off-allowed-goal {𝓁}
+chain_insert-split_off-allowed _ known cause =
+    let p_is : known.deref-3.result.now ≡ known.fields_of-node.piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ known.args.key = grind only (known.deref-4.ensures.value) in
+    let le = common_le known.fields_of-node.piece known.args.key in
+    elim cause [
+      | inl short ↦ absurd (grind only (short, le.1, known.common-c.ensures.value, p_is, k_is))
+      | inr alloc ↦ absurd (never_panics {𝓁} alloc.1)
+    ]
+
+pub chain_insert-returns-in-Some-2 {𝓁} : chain_insert-returns-in-Some-2-goal {𝓁}
+chain_insert-returns-in-Some-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is, k_is) in
+    let pre : is_prefix piece key ≡ true =
+        grind only (common_full piece key, c_is, known.len.ensures.value, known.if-c-len.is) in
+    let lk : eqb (length piece) (length key) ≡ false =
+        grind only (known.len.ensures.value, known.if-c-len.is, known.len-then-c-len.ensures.value,
+          known.if-c-len-then-c-len.is) in
+    let rest : known.split_off-rest.result ≡ drop (length piece) key =
+        known.split_off-rest.ensures.rest ∙ ap (λ n. drop n key) (known.if-c-len.is ∙ known.len.ensures.value) in
+    let below : known.deref_mut-child.result.old ≡ known.in-Some-child.field-0 =
+        grind only (known.deref_mut-child.ensures.value) in
+    rw (known.chain_insert-in-Some.ensures.value, rest, below, known.fields_of-node.is, known.in-Some-child.is)
+      (sym (found_below piece key _ _ _ pre lk))
+
+pub chain_insert-returns-in-Some-2-clause-unnamed-2 {𝓁} : chain_insert-returns-in-Some-2-clause-unnamed-2-goal {𝓁}
+chain_insert-returns-in-Some-2-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is, k_is) in
+    let pre : is_prefix piece key ≡ true =
+        grind only (common_full piece key, c_is, known.len.ensures.value, known.if-c-len.is) in
+    let lk : eqb (length piece) (length key) ≡ false =
+        grind only (known.len.ensures.value, known.if-c-len.is, known.len-then-c-len.ensures.value,
+          known.if-c-len-then-c-len.is) in
+    let rest : known.split_off-rest.result ≡ drop (length piece) key =
+        known.split_off-rest.ensures.rest ∙ ap (λ n. drop n key) (known.if-c-len.is ∙ known.len.ensures.value) in
+    let below : known.deref_mut-child.result.old ≡ known.in-Some-child.field-0 =
+        grind only (known.deref_mut-child.ensures.value) in
+    let written : known.borrow-child-in-Some.new ≡ known.deref_mut-child.result.new =
+        grind only (known.deref_mut-child.ensures.unnamed-2) in
+    let step = known.chain_insert-in-Some.ensures.unnamed-2 in
+    λ k. rw (known.end-node, known.end-value, written, known.fields_of-node.is, known.in-Some-child.is)
+      (down piece key known.fields_of-node.value known.args.value known.in-Some-child.field-0
+        known.deref_mut-child.result.new (tree_of known.fields_of-node.next) pre lk
+        (λ j. rw (rest, below) at (step j)) k)
+
+pub chain_insert-returns-then-c-len-2-clause-unnamed-2 {𝓁} : chain_insert-returns-then-c-len-2-clause-unnamed-2-goal {𝓁}
+chain_insert-returns-then-c-len-2-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let p_is : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is, k_is) in
+    let pre : is_prefix piece key ≡ true =
+        grind only (common_full piece key, c_is, known.len.ensures.value, known.if-c-len.is) in
+    let lk : eqb (length piece) (length key) ≡ false =
+        grind only (known.len.ensures.value, known.if-c-len.is, known.len-then-c-len.ensures.value,
+          known.if-c-len-then-c-len.is) in
+    let rest : known.split_off-rest.result ≡ drop (length piece) key =
+        known.split_off-rest.ensures.rest ∙ ap (λ n. drop n key) (known.if-c-len.is ∙ known.len.ensures.value) in
+    λ k. rw (known.end-node, known.new-then-c-len.ensures.value, known.single-then-c-len.ensures.value, rest,
+        known.fields_of-node.is, known.in-None-child.is)
+      (down piece key known.fields_of-node.value known.args.value leaf
+        (node (drop (length piece) key) (Some known.args.value) leaf leaf) (tree_of known.fields_of-node.next) pre lk
+        (single_is (drop (length piece) key) known.args.value) k)
+
+-- What the code knows where it cuts the node in two.
+pub record Cut (piece key : Key) : Type 0 where
+  pub c : ℕ
+  pub is : c ≡ common piece key
+  pub pos : 0 < c
+  pub inside : c < length piece
+  pub upto : c ≤ length key
+  pub front : take c piece ≡ take c key
+
+abbrev pub cut : (piece key : Key) (c : ℕ) → c ≡ common piece key → heads piece key ≡ true → ¬ (c ≡ length piece) → Cut piece key
+cut piece key c is h apart =
+    let le = common_le piece key in
+    let inside : c < length piece = omega only (is, le.0, apart) in
+    let nonempty = heads_nonempty piece key h (omega only (inside)) in
+    let pos = common_some piece key h (omega only (inside)) nonempty in
+    record { c = c; is = is; pos = omega only (pos, is); inside = inside; upto = omega only (is, le.1);
+      front = ap (λ n. take n piece) is ∙ common_take piece key ∙ ap (λ n. take n key) (sym is) }
+
+pub cut_prefix : (piece key : Key) (at : Cut piece key) → is_prefix (take at.c piece) key ≡ true
+cut_prefix piece key at = ap (λ q. is_prefix q key) at.front ∙ prefix_take at.c key
+
+pub cut_length : (piece key : Key) (at : Cut piece key) → length (take at.c piece) ≡ at.c
+cut_length piece key at = grind only (length-take at.c piece, at.inside)
+
+pub chain_insert-returns {𝓁} : chain_insert-returns-goal {𝓁}
+chain_insert-returns _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let p_is : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let k_is : known.deref-2.result.now ≡ key = grind only (known.deref-2.ensures.value) in
+    let p_is3 : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is4 : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let hk : heads piece key ≡ true = grind only (known.heads.ensures.value, known.if-not-heads.is, p_is, k_is) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is3, k_is4) in
+    let at = cut piece key known.common-c.result c_is hk (λ e. known.if-c-len.is (e ∙ sym known.len.ensures.value)) in
+    let c = known.common-c.result in
+    let pre = cut_prefix piece key at in
+    let tl = cut_length piece key at in
+    let split = split_same piece c v ch nx at.pos at.inside in
+    rw known.fields_of-node.is (elim known.if-c-len-2.branch [
+      | inl way ↦
+          let lens : length (take c piece) ≡ length key =
+              tl ∙ way.if-c-len-2.is ∙ known.len-2.ensures.value in
+          sym (found_here (take c piece) key None (node (drop c piece) v ch leaf) nx pre lens) ∙ split key
+      | inr way ↦
+          let short : c < length key = grind only (way.if-c-len-2.is, known.len-2.ensures.value, at.upto) in
+          let hd : heads (drop c piece) (drop c key) ≡ false =
+              rw at.is (common_stop piece key (omega only (at.inside, at.is)) (omega only (short, at.is))) in
+          let lk : eqb (length (take c piece)) (length key) ≡ false = grind only (tl, short) in
+          sym (found_below (take c piece) key None (node (drop c piece) v ch leaf) nx pre lk
+            ∙ ap (λ n. lookup (node (drop c piece) v ch leaf) (drop n key)) tl
+            ∙ found_past (drop c piece) (drop c key) v ch leaf hd) ∙ split key
+    ])
+
+pub chain_insert-returns-clause-unnamed-2 {𝓁} : chain_insert-returns-clause-unnamed-2-goal {𝓁}
+chain_insert-returns-clause-unnamed-2 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let p_is : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let k_is : known.deref-2.result.now ≡ key = grind only (known.deref-2.ensures.value) in
+    let p_is3 : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is4 : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let hk : heads piece key ≡ true = grind only (known.heads.ensures.value, known.if-not-heads.is, p_is, k_is) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is3, k_is4) in
+    let at = cut piece key known.common-c.result c_is hk (λ e. known.if-c-len.is (e ∙ sym known.len.ensures.value)) in
+    let c = known.common-c.result in
+    let pre = cut_prefix piece key at in
+    let tl = cut_length piece key at in
+    let split = split_same piece c v ch nx at.pos at.inside in
+    let value = known.args.value in
+    elim known.if-c-len-2.branch [
+      | inl way ↦
+          let lens : length (take c piece) ≡ length key =
+              tl ∙ way.if-c-len-2.is ∙ known.len-2.ensures.value in
+          let newt : known.args.node.new ≡ node (take c piece) (Some value) (node (drop c piece) v ch leaf) nx =
+              cc (known.end-node, known.fields_of-node-2.is, way.node-is, known.split_off-tail.ensures.front,
+                known.new-2.ensures.value, way.lower-is, known.split_off-tail.ensures.rest,
+                known.replace-2.ensures.value, known.replace-3.ensures.value) in
+          λ k. rw (newt, known.fields_of-node.is)
+            (set_here (take c piece) key None value (node (drop c piece) v ch leaf) nx pre lens k
+              ∙ ap (λ o. cond (same_key k key) (Some value) o) (split k))
+      | inr way ↦
+          let short : c < length key = grind only (way.if-c-len-2.is, known.len-2.ensures.value, at.upto) in
+          let hd : heads (drop c piece) (drop c key) ≡ false =
+              rw at.is (common_stop piece key (omega only (at.inside, at.is)) (omega only (short, at.is))) in
+          let lk : eqb (length (take c piece)) (length key) ≡ false = grind only (tl, short) in
+          let one = node (drop c key) (Some value) leaf leaf in
+          let newt : known.args.node.new ≡ node (take c piece) None (node (drop c piece) v ch one) nx =
+              cc (known.end-node, known.fields_of-node-2.is, way.node-is, known.split_off-tail.ensures.front,
+                known.new-2.ensures.value, way.lower-is, way.fields_of-lower.is, known.split_off-tail.ensures.rest,
+                known.replace-2.ensures.value, known.replace-3.ensures.value, known.replace-2.ensures.unnamed-2,
+                way.new-else-c-len.ensures.value, way.single-else-c-len.ensures.value, way.split_off.ensures.rest) in
+          let step : (j : Key) → lookup (node (drop c piece) v ch one) j
+                ≡ cond (same_key j (drop (length (take c piece)) key)) (Some value) (lookup (node (drop c piece) v ch leaf) j) =
+              λ j. rw tl (past (drop c piece) (drop c key) v value ch leaf one hd (single_is (drop c key) value) j) in
+          λ k. rw (newt, known.fields_of-node.is)
+            (down (take c piece) key None value (node (drop c piece) v ch leaf) (node (drop c piece) v ch one) nx pre lk step k
+              ∙ ap (λ o. cond (same_key k key) (Some value) o) (split k))
+    ]
+
+pub chain_insert-returns-clause-unnamed-4 {𝓁} : chain_insert-returns-clause-unnamed-4-goal {𝓁}
+chain_insert-returns-clause-unnamed-4 _ known =
+    let piece = known.fields_of-node.piece in
+    let key = known.args.key in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let p_is : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let k_is : known.deref-2.result.now ≡ key = grind only (known.deref-2.ensures.value) in
+    let p_is3 : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let k_is4 : known.deref-4.result.now ≡ key = grind only (known.deref-4.ensures.value) in
+    let hk : heads piece key ≡ true = grind only (known.heads.ensures.value, known.if-not-heads.is, p_is, k_is) in
+    let c_is : known.common-c.result ≡ common piece key = grind only (known.common-c.ensures.value, p_is3, k_is4) in
+    let at = cut piece key known.common-c.result c_is hk (λ e. known.if-c-len.is (e ∙ sym known.len.ensures.value)) in
+    let c = known.common-c.result in
+    let pre = cut_prefix piece key at in
+    let tl = cut_length piece key at in
+    let split = split_same piece c v ch nx at.pos at.inside in
+    let value = known.args.value in
+    elim known.if-c-len-2.branch [
+      | inl way ↦
+          let lens : length (take c piece) ≡ length key =
+              tl ∙ way.if-c-len-2.is ∙ known.len-2.ensures.value in
+          let newt : known.args.node.new ≡ node (take c piece) (Some value) (node (drop c piece) v ch leaf) nx =
+              cc (known.end-node, known.fields_of-node-2.is, way.node-is, known.split_off-tail.ensures.front,
+                known.new-2.ensures.value, way.lower-is, known.split_off-tail.ensures.rest,
+                known.replace-2.ensures.value, known.replace-3.ensures.value) in
+          rw (newt) (split_shaped_here piece c v value ch nx at.pos at.inside (rw known.fields_of-node.is at known.requires.shaped))
+      | inr way ↦
+          let short : c < length key = grind only (way.if-c-len-2.is, known.len-2.ensures.value, at.upto) in
+          let hd : heads (drop c piece) (drop c key) ≡ false =
+              rw at.is (common_stop piece key (omega only (at.inside, at.is)) (omega only (short, at.is))) in
+          let lk : eqb (length (take c piece)) (length key) ≡ false = grind only (tl, short) in
+          let one = node (drop c key) (Some value) leaf leaf in
+          let newt : known.args.node.new ≡ node (take c piece) None (node (drop c piece) v ch one) nx =
+              cc (known.end-node, known.fields_of-node-2.is, way.node-is, known.split_off-tail.ensures.front,
+                known.new-2.ensures.value, way.lower-is, way.fields_of-lower.is, known.split_off-tail.ensures.rest,
+                known.replace-2.ensures.value, known.replace-3.ensures.value, known.replace-2.ensures.unnamed-2,
+                way.new-else-c-len.ensures.value, way.single-else-c-len.ensures.value, way.split_off.ensures.rest) in
+          rw (newt) (split_shaped_apart piece key c v value ch nx at.pos at.inside short hd
+            (rw known.fields_of-node.is at known.requires.shaped))
+    ]
+
+pub impl-Trie-V-2-insert-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-2-insert-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-2-insert-returns-clause-unnamed-2 _ known =
+    let key = known.args.key in
+    let value = known.args.value in
+    let v = known.fields_of-self.value in
+    λ k. rw (known.end-self, known.fields_of-self.is) (elim known.if-len-eq0.branch [
+      | inl way ↦
+          let nil : 0 ≡ length key = sym way.if-len-eq0.is ∙ known.len.ensures.value in
+          rw (known.if-len-eq0.self-value, way.self-value-is, way.replace.ensures.unnamed-2, way.self-children-is)
+            (set_here [] key v value (tree_of known.fields_of-self.children) leaf refl nil k)
+      | inr way ↦
+          let lk : eqb (length {A = ℕ} []) (length key) ≡ false =
+              grind only (way.if-len-eq0.is, known.len.ensures.value) in
+          elim way.after-match-children.branch [
+            | inl below ↦
+                let first : below.deref_mut-first.result.old ≡ below.in-Some.field-0 =
+                    grind only (below.deref_mut-first.ensures.value) in
+                let written : below.borrow-first.new ≡ below.deref_mut-first.result.new =
+                    grind only (below.deref_mut-first.ensures.unnamed-2) in
+                let step = below.chain_insert-old.ensures.unnamed-2 in
+                rw (way.self-value-is, way.self-children-is, below.self-children-is, below.end-value, written,
+                    below.in-Some.is)
+                  (down [] key v value below.in-Some.field-0 below.deref_mut-first.result.new leaf refl lk
+                    (λ j. rw first at (step j)) k)
+            | inr below ↦
+                rw (way.self-value-is, way.self-children-is, below.self-children-is, below.new.ensures.value,
+                    below.single.ensures.value, below.in-None.is)
+                  (down [] key v value leaf (node key (Some value) leaf leaf) leaf refl lk (single_is key value) k)
+          ]
+    ])

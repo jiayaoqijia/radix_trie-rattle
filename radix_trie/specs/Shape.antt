@@ -1,0 +1,68 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the shape of a tree follows from that of its parts.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use Key, Tree, free, heads, is_node, is_some, leaf, node, several, shaped
+from Rattle.radix_trie.specs.Lemmas use bool_cases
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, take, true, ℕ, ◌&&◌,
+    ◌+◌, ◌++◌, ◌||◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from native.List use length-drop
+
+-- Two pieces that don't start alike: no byte starts both.
+pub apart_free : (q k : Key) (b : ℕ) → heads q k ≡ false → 0 < length k → heads q [ b ] ≡ true
+    → heads k [ b ] ≡ false
+apart_free [] _ _ bad _ _ = absurd (grind only (bad))
+apart_free (_ ∷ _) [] _ _ bad _ = absurd (grind only (bad))
+apart_free (y ∷ _) (z ∷ _) b h _ hb = grind only (h, hb)
+
+mod _ {V : Type 0} where
+  pub shaped_of : (q : Key) (u : Option V) (ch nx : Tree V) → 0 < length q → (is_some u || several ch) ≡ true
+      → shaped ch ≡ true → shaped nx ≡ true → ((b : ℕ) → heads q [ b ] ≡ true → free b nx ≡ true)
+      → shaped (node q u ch nx) ≡ true
+  shaped_of [] _ _ _ bad _ _ _ _ = absurd (omega only (bad))
+  shaped_of (y ∷ ys) u ch nx _ f sc sn fr = grind only (f, sc, sn, fr y (grind))
+
+  pub shaped_parts : (q : Key) (u : Option V) (ch nx : Tree V) → shaped (node q u ch nx) ≡ true
+      → (0 < length q) × ((is_some u || several ch) ≡ true) × (shaped ch ≡ true) × (shaped nx ≡ true)
+  shaped_parts [] _ _ _ bad = absurd (grind only (bad))
+  shaped_parts (y ∷ ys) u ch nx sh = (grind, grind only (sh), grind only (sh), grind only (sh))
+
+  pub free_of_shaped : (q : Key) (u : Option V) (ch nx : Tree V) → shaped (node q u ch nx) ≡ true
+      → (b : ℕ) → heads q [ b ] ≡ true → free b nx ≡ true
+  free_of_shaped [] _ _ _ bad _ _ = absurd (grind only (bad))
+  free_of_shaped (y ∷ ys) u ch nx sh b hb =
+      let same : y ≡ b = grind only (hb) in
+      subst (λ x. free x nx ≡ true) same (grind only (sh))
+
+  pub heads_take_one : (c : ℕ) (p : Key) (b : ℕ) → 0 < c → c ≤ length p → heads (take c p) [ b ] ≡ heads p [ b ]
+  heads_take_one zero _ _ bad _ = absurd (omega only (bad))
+  heads_take_one (suc _) [] _ _ bad = absurd (grind only (bad))
+  heads_take_one (suc _) (_ ∷ _) _ _ _ = refl
+
+  -- A node cut in two keeps the shape, with the key's value at the cut.
+  pub split_shaped_here : (p : Key) (c : ℕ) (v : Option V) (w : V) (ch nx : Tree V) → 0 < c → c < length p
+      → shaped (node p v ch nx) ≡ true
+      → shaped (node (take c p) (Some w) (node (drop c p) v ch leaf) nx) ≡ true
+  split_shaped_here p c v w ch nx pos inside sh =
+      let parts = shaped_parts p v ch nx sh in
+      let lower : shaped (node (drop c p) v ch leaf) ≡ true =
+          shaped_of (drop c p) v ch leaf (grind (inside, length-drop c p)) parts.1 parts.2 refl (λ _ _. refl) in
+      shaped_of (take c p) (Some w) (node (drop c p) v ch leaf) nx (grind (pos, inside)) refl lower parts.3
+        (λ b hb. free_of_shaped p v ch nx sh b (sym (heads_take_one c p b pos (omega only (inside))) ∙ hb))
+
+  -- A node cut in two keeps the shape, with the rest of the key as a second child.
+  pub split_shaped_apart : (p k : Key) (c : ℕ) (v : Option V) (w : V) (ch nx : Tree V) → 0 < c → c < length p
+      → c < length k → heads (drop c p) (drop c k) ≡ false → shaped (node p v ch nx) ≡ true
+      → shaped (node (take c p) None (node (drop c p) v ch (node (drop c k) (Some w) leaf leaf)) nx) ≡ true
+  split_shaped_apart p k c v w ch nx pos inside short hd sh =
+      let parts = shaped_parts p v ch nx sh in
+      let one = node (drop c k) (Some w) leaf leaf in
+      let one_shaped : shaped one ≡ true = shaped_of (drop c k) (Some w) leaf leaf (grind (short, length-drop c k)) refl refl refl (λ _ _. refl) in
+      let lower : shaped (node (drop c p) v ch one) ≡ true =
+          shaped_of (drop c p) v ch one (grind (inside, length-drop c p)) parts.1 parts.2 one_shaped
+            (λ b hb. grind only (apart_free (drop c p) (drop c k) b hd (grind (short, length-drop c k)) hb)) in
+      shaped_of (take c p) None (node (drop c p) v ch one) nx (grind (pos, inside)) refl lower parts.3
+        (λ b hb. free_of_shaped p v ch nx sh b (sym (heads_take_one c p b pos (omega only (inside))) ∙ hb))

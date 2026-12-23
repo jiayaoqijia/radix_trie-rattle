@@ -1,0 +1,435 @@
+// Copyright 2026 The radix_trie-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A map from byte strings to values, kept as a radix trie: each node has a piece of a key, and its children are
+//! chosen by the byte that follows. A contract sees the tree itself, and `specs.lookup` says what it maps a key to.
+//!
+//! It does what `Trie<Vec<u8>, V>` of the Rust crate `radix_trie` does.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.std.specs.Collections.BTree use seen };
+
+use std::alloc::out_of_memory;
+use std::marker::Model;
+use std::mem;
+use std::vec::Vec;
+
+/// The value of a key, if it has one. It is `Option<V>`, kept as a type of this crate, so that the proofs can see how
+/// it is read.
+#[derive(Drop)]
+enum Slot<V> {
+    Empty,
+    Full(V),
+}
+
+impl<V> Model for Slot<V> {
+    ghost Value = { Option V };
+    ghost Empty = { None };
+    ghost Full = { λ value. Some value };
+}
+
+/// The value in the slot.
+fn slot_ref<V>(slot: &Slot<V>) -> Option<&V>
+    ensures { seen result ≡ slot.now }
+{
+    match slot {
+        Slot::Empty => None,
+        Slot::Full(value) => Some(value),
+    }
+}
+
+/// What the slot holds.
+fn into_option<V>(slot: Slot<V>) -> Option<V>
+    ensures { result ≡ slot }
+{
+    match slot {
+        Slot::Empty => None,
+        Slot::Full(value) => Some(value),
+    }
+}
+
+/// A node in a chain of siblings: its piece of a key, the value of the key that ends here, its first child, and the
+/// next sibling. A key goes to the first sibling whose piece starts with the key's next byte.
+#[derive(Drop)]
+struct Node<V> {
+    piece: Vec<u8>,
+    value: Slot<V>,
+    child: Option<Box<Node<V>>>,
+    next: Option<Box<Node<V>>>,
+}
+
+impl<V> Model for Node<V> {
+    ghost Value = { specs.Tree V };
+    ghost Node = { λ piece value child next. specs.node piece value (specs.tree_of child) (specs.tree_of next) };
+    ghost any = { specs.leaf };
+}
+
+/// A map from byte strings to values.
+#[derive(Drop)]
+pub struct Trie<V> {
+    value: Slot<V>,
+    children: Option<Box<Node<V>>>,
+    len: usize,
+    ghost counted: { len ≡ specs.count (specs.node [] value (specs.tree_of children) specs.leaf) },
+    ghost shaped: { specs.shaped (specs.tree_of children) ≡ true },
+}
+
+impl<V> Model for Trie<V> {
+    ghost Value = { specs.Tree V };
+    ghost Trie = { λ value children len. specs.node [] value (specs.tree_of children) specs.leaf };
+}
+
+/// Whether the piece starts with the key's first byte, or is empty.
+fn heads(piece: &[u8], key: &[u8]) -> bool
+    ensures { result ≡ specs.heads piece.now key.now }
+{
+    if piece.len() == 0 {
+        return true;
+    }
+    if key.len() == 0 {
+        return false;
+    }
+    piece[0] == key[0]
+}
+
+/// The value of `key` among the node and its later siblings.
+fn chain_get<'a, V>(node: &'a Node<V>, key: &[u8]) -> Option<&'a V>
+    ensures { seen result ≡ specs.lookup node.now key.now }
+{
+    if !heads(&node.piece, key) {
+        return match &node.next {
+            None => None,
+            Some(next) => chain_get(next, key),
+        };
+    }
+    if !key.starts_with(&node.piece) {
+        return None;
+    }
+    let p = node.piece.len();
+    if p == key.len() {
+        return slot_ref(&node.value);
+    }
+    match &node.child {
+        None => None,
+        Some(child) => chain_get(child, &key[p..]),
+    }
+}
+
+/// How many bytes the two start with alike.
+fn common(a: &[u8], b: &[u8]) -> usize
+    ensures { result ≡ specs.common a.now b.now }
+{
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i
+}
+
+/// A node with one key and no children or siblings.
+fn single<V>(piece: Vec<u8>, value: V) -> Node<V>
+    ensures { result ≡ specs.node piece (Some value) specs.leaf specs.leaf }
+{
+    Node { piece, value: Slot::Full(value), child: None, next: None }
+}
+
+/// Gives `key` the value among the node and its later siblings, and gives back what it had.
+fn chain_insert<V: Drop>(node: &mut Node<V>, mut key: Vec<u8>, value: V) -> Option<V>
+    requires shaped { specs.shaped node.old ≡ true }
+    requires nonempty { 0 < length key }
+    ensures { result ≡ specs.lookup node.old key }
+    ensures { (k : specs.Key) → specs.lookup node.new k ≡ cond (specs.same_key k key) (Some value) (specs.lookup node.old k) }
+    ensures { specs.count node.new ≡ specs.count node.old + cond (specs.is_some result) 0 1 }
+    ensures { specs.shaped node.new ≡ true }
+    ensures { (b : ℕ) → specs.free b node.old ≡ true → specs.heads [ b ] key ≡ false → specs.free b node.new ≡ true }
+    ensures { specs.several node.old ≡ true → specs.several node.new ≡ true }
+    ensures { specs.is_node node.new ≡ true }
+{
+    if !heads(&node.piece, &key) {
+        if let Some(next) = &mut node.next {
+            return chain_insert(next, key, value);
+        }
+        node.next = Some(Box::new(single(key, value)));
+        return None;
+    }
+    let c = common(&node.piece, &key);
+    if c == node.piece.len() {
+        if c == key.len() {
+            return into_option(mem::replace(&mut node.value, Slot::Full(value)));
+        }
+        let rest = key.split_off(c);
+        if let Some(child) = &mut node.child {
+            return chain_insert(child, rest, value);
+        }
+        node.child = Some(Box::new(single(rest, value)));
+        return None;
+    }
+    // The key leaves the piece inside it: the node keeps the common part, and a new child the rest.
+    let tail = node.piece.split_off(c);
+    let mut lower = Node {
+        piece: tail,
+        value: mem::replace(&mut node.value, Slot::Empty),
+        child: mem::replace(&mut node.child, None),
+        next: None,
+    };
+    if c == key.len() {
+        node.value = Slot::Full(value);
+    } else {
+        lower.next = Some(Box::new(single(key.split_off(c), value)));
+    }
+    node.child = Some(Box::new(lower));
+    None
+}
+
+/// Walks down the key from byte `at` on, among the node and its later siblings, and gives the length of the last
+/// key on the way that has a value, or `best` if there is none.
+fn chain_ancestor<V>(node: &Node<V>, key: &[u8], at: usize, best: Option<usize>) -> Option<usize>
+    requires { at ≤ length key.now }
+    ensures { result ≡ specs.walk node.now (drop at key.now) at best }
+{
+    let rest = &key[at..];
+    if !heads(&node.piece, rest) {
+        return match &node.next {
+            None => best,
+            Some(next) => chain_ancestor(next, key, at, best),
+        };
+    }
+    if !rest.starts_with(&node.piece) {
+        return best;
+    }
+    let p = node.piece.len();
+    let end = at + p;
+    let here = match &node.value {
+        Slot::Full(_) => Some(end),
+        Slot::Empty => best,
+    };
+    if p == rest.len() {
+        return here;
+    }
+    match &node.child {
+        None => here,
+        Some(child) => chain_ancestor(child, key, end, here),
+    }
+}
+
+/// A node of the code is a node of the tree, and not `leaf`: what a box holds is one.
+fn real<V>(node: &Node<V>)
+    ensures { specs.is_node node.now ≡ true }
+{
+    let _ = &node.piece;
+}
+
+/// Whether the node has no value and no children, so that `remove` takes it out of its chain.
+fn is_dead<V>(node: &Node<V>) -> bool
+    ensures { result ≡ specs.dead node.now }
+{
+    match &node.value {
+        Slot::Full(_) => return false,
+        Slot::Empty => {}
+    }
+    match &node.child {
+        None => true,
+        Some(child) => {
+            real(child);
+            false
+        }
+    }
+}
+
+/// Takes the first node of the chain out if it is dead.
+fn unlink_slot<V: Drop>(slot: &mut Option<Box<Node<V>>>)
+    ensures { specs.tree_of slot.new ≡ specs.unlink (specs.tree_of slot.old) }
+{
+    let taken = mem::replace(slot, None);
+    match taken {
+        None => {}
+        Some(mut first) => {
+            if is_dead(&first) {
+                *slot = mem::replace(&mut first.next, None);
+            } else {
+                *slot = Some(first);
+            }
+        }
+    }
+}
+
+/// Joins a node with no value to its child, if that is its only one.
+fn merge<V: Drop>(node: &mut Node<V>)
+    ensures { node.new ≡ specs.merged node.old }
+{
+    match &node.value {
+        Slot::Full(_) => return,
+        Slot::Empty => {}
+    }
+    let taken = mem::replace(&mut node.child, None);
+    match taken {
+        None => {}
+        Some(mut child) => {
+            let alone = match &child.next {
+                None => true,
+                Some(after) => {
+                    real(after);
+                    false
+                }
+            };
+            if alone {
+                node.piece.extend_from_slice(&child.piece);
+                node.value = mem::replace(&mut child.value, Slot::Empty);
+                node.child = mem::replace(&mut child.child, None);
+            } else {
+                node.child = Some(child);
+            }
+        }
+    }
+}
+
+/// Takes the value of `key` out of the node and its later siblings, and gives it back. The node may be dead
+/// afterwards; the caller takes it out of its chain.
+fn chain_remove<V: Drop>(node: &mut Node<V>, key: &[u8]) -> Option<V>
+    ensures { result ≡ specs.lookup node.old key.now }
+    ensures { node.new ≡ specs.removed node.old key.now }
+{
+    if !heads(&node.piece, key) {
+        let old = match &mut node.next {
+            None => return None,
+            Some(next) => chain_remove(next, key),
+        };
+        unlink_slot(&mut node.next);
+        return old;
+    }
+    if !key.starts_with(&node.piece) {
+        return None;
+    }
+    let p = node.piece.len();
+    let old = if p == key.len() {
+        into_option(mem::replace(&mut node.value, Slot::Empty))
+    } else {
+        let got = match &mut node.child {
+            None => return None,
+            Some(child) => chain_remove(child, &key[p..]),
+        };
+        unlink_slot(&mut node.child);
+        got
+    };
+    merge(node);
+    old
+}
+
+impl<V> Trie<V> {
+    /// An empty trie.
+    pub fn new() -> Trie<V>
+        ensures { result ≡ specs.empty }
+    {
+        Trie { value: Slot::Empty, children: None, len: 0 }
+    }
+
+    /// The number of keys that have a value: those of `keys`, which are exactly the keys that have one, each once.
+    pub fn len(&self) -> usize
+        ensures { result ≡ length (specs.keys self.now) }
+        ensures { specs.distinct (specs.keys self.now) ≡ true }
+        ensures { (k : specs.Key) → specs.member k (specs.keys self.now) ≡ specs.is_some (specs.lookup self.now k) }
+    {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (specs.keys self.now)) 0 }
+    {
+        self.len == 0
+    }
+
+    /// The value of this key.
+    pub fn get(&self, key: &[u8]) -> Option<&V>
+        ensures { seen result ≡ specs.lookup self.now key.now }
+    {
+        if key.len() == 0 {
+            return slot_ref(&self.value);
+        }
+        match &self.children {
+            None => None,
+            Some(first) => chain_get(first, key),
+        }
+    }
+
+    pub fn contains_key(&self, key: &[u8]) -> bool
+        ensures { result ≡ specs.is_some (specs.lookup self.now key.now) }
+    {
+        match self.get(key) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The value of the longest key with a value that is a prefix of this one, the key itself included.
+    pub fn get_ancestor_value(&self, key: &[u8]) -> Option<&V>
+        ensures { seen result ≡ specs.ancestor_value self.now key.now }
+    {
+        match self.get_ancestor_len(key) {
+            None => None,
+            Some(n) => self.get(&key[..n]),
+        }
+    }
+
+    /// The length of the longest key with a value that is a prefix of this one, the key itself included.
+    pub fn get_ancestor_len(&self, key: &[u8]) -> Option<usize>
+        ensures { result ≡ specs.ancestor_len self.now key.now }
+    {
+        let best = match &self.value {
+            Slot::Full(_) => Some(0),
+            Slot::Empty => None,
+        };
+        match &self.children {
+            None => best,
+            Some(first) => chain_ancestor(first, key, 0, best),
+        }
+    }
+}
+
+impl<V: Drop> Trie<V> {
+    /// Gives `key` the value, and gives back the value that it had.
+    pub fn insert(&mut self, key: Vec<u8>, value: V) -> Option<V>
+        ensures { result ≡ specs.lookup self.old key }
+        ensures { (k : specs.Key) → specs.lookup self.new k ≡ cond (specs.same_key k key) (Some value) (specs.lookup self.old k) }
+    {
+        let old = if key.len() == 0 {
+            into_option(mem::replace(&mut self.value, Slot::Full(value)))
+        } else if let Some(first) = &mut self.children {
+            chain_insert(first, key, value)
+        } else {
+            self.children = Some(Box::new(single(key, value)));
+            None
+        };
+        if old.is_none() {
+            // More keys than addresses can't be in memory.
+            if self.len == usize::MAX {
+                out_of_memory();
+            }
+            self.len += 1;
+        }
+        old
+    }
+
+    /// Takes the value of this key out, and gives it back.
+    pub fn remove(&mut self, key: &[u8]) -> Option<V>
+        ensures { result ≡ specs.lookup self.old key.now }
+        ensures { (k : specs.Key) → specs.lookup self.new k ≡ cond (specs.same_key k key.now) None (specs.lookup self.old k) }
+    {
+        let old = if key.len() == 0 {
+            into_option(mem::replace(&mut self.value, Slot::Empty))
+        } else {
+            let got = match &mut self.children {
+                None => None,
+                Some(first) => chain_remove(first, key),
+            };
+            unlink_slot(&mut self.children);
+            got
+        };
+        match &old {
+            Some(_) => self.len -= 1,
+            None => {}
+        }
+        old
+    }
+}

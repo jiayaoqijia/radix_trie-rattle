@@ -1,0 +1,190 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.radix_trie.crate.given use Trie-is_parametric-goal
+from RattleDescriptions.Reader use Reader, Cases, case_at, next_case, last_case, a_field, making, model_size, recursively, to_a_depth
+from RattleOwnership.Model use number, number_of, pair
+from RattleLanguage.Types use Declarations
+from RattleOwnership.Ends use Ends
+from Rattle.radix_trie.contracts use Node-read, Node-any, Node-cases, Node-Value, Slot-read
+from Rattle.alloc.contracts use boxed-Box-read, alloc-Global-Value, alloc-Global-read
+from RattleGenerated.Logic.Types.Forms use read_code
+from Rattle.radix_trie.specs use node, leaf
+from RattleOwnership.Model use right_of
+from Rattle.core.contracts use option-Option-read, option-Option-cases, option-Option-agrees, option-Option-head
+from Rattle.radix_trie.specs use count, is_some, common as same_start, ancestor_len_upto
+from RattleGenerated.Prelude use ◌≡◌ as ◌≡◌
+from RattleGenerated.Prelude use length, drop, ◌≤◌, ◌-◌
+from RattleGenerated.Prelude use Bool, cond
+from RattleOwnership.Model use Model, left_of
+from Prim.Native.Nat use suc, zero, ◌+◌
+from RattleGenerated.Prelude use Some, None, ◌≡◌
+from Rattle.radix_trie.specs use Tree, size, tree_of, strip, strip_value, shaped, Key
+from Rattle.radix_trie.specs.Keys use shaped_strip
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use List, Option, ⊤, []
+from RattleStatements.Proofs.Settled use by_induction
+from std.Path use refl, ap, sym, ◌∙◌
+from RattleGenerated.Prelude use true
+
+use Rattle.radix_trie.crate.given as given
+
+abbrev pub nodes : (V : Type 0) → Tree V → ℕ
+nodes _ t = size t
+
+-- A child or a sibling, read by readers whose trees have the same sizes, has the same size.
+pub opt_alike : {V : Type 0} (r s : Reader (Tree V)) → ((m : Model) → size (r m) ≡ size (s m)) → (k : ℕ) (x : Model)
+    → size (tree_of (case_at (next_case (making None) (last_case (a_field r (λ t. making (Some t))))) k x))
+      ≡ size (tree_of (case_at (next_case (making None) (last_case (a_field s (λ t. making (Some t))))) k x))
+opt_alike _ _ _ zero _ = refl
+opt_alike _ _ same (suc _) x = same (left_of x)
+
+pub both_sizes : {a b c d : ℕ} → a ≡ c → b ≡ d → suc (a + b) ≡ suc (c + d)
+both_sizes p q = omega
+
+pub Node-size-settled {𝓁} : given.Node-size-settled-goal {𝓁} nodes
+Node-size-settled V _ _ _ _ = by_induction {𝓁} (nodes V) refl λ f g same. λ m. both_sizes (opt_alike _ _ same _ _) (opt_alike _ _ same _ _)
+
+abbrev pub Node-impl-Drop-drop-size {𝓁} : given.Node-impl-Drop-drop-size-type {𝓁}
+Node-impl-Drop-drop-size V _ = nodes V
+
+abbrev pub chain_insert-size {𝓁} : given.chain_insert-size-type {𝓁}
+chain_insert-size V _ at _ _ = nodes V at.old
+
+abbrev pub common {𝓁} : given.common-given {𝓁, _}
+common = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (now.i ≤ length now.b.now)
+      × (same_start now.a.now now.b.now ≡ now.i + same_start (drop now.i now.a.now) (drop now.i now.b.now));
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub chain_ancestor-size {𝓁} : given.chain_ancestor-size-type {𝓁}
+chain_ancestor-size V at _ _ _ = nodes V at.now
+
+abbrev pub chain_get-size {𝓁} : given.chain_get-size-type {𝓁}
+chain_get-size V at _ = nodes V at.now
+
+-- Two readings of a value, of other types, whose measures agree: as `by_induction`, for two types.
+mod _ {A B C : Type 0} (sa : A → C) (sb : B → C) where
+  abbrev pub Alike2 : Reader A → Reader B → Type 0
+  Alike2 f g = (m : Model) → sa (f m) ≡ sb (g m)
+
+  abbrev pub CasesAlike2 : Cases A → Cases B → Type 0
+  CasesAlike2 (last_case f) (last_case g) = Alike2 f g
+  CasesAlike2 (next_case f rest) (next_case g more) = Alike2 f g × CasesAlike2 rest more
+  CasesAlike2 _ _ = ⊥
+
+  case_is_alike2 : (a : Cases A) (b : Cases B) → CasesAlike2 a b → (k : ℕ) → Alike2 (case_at a k) (case_at b k)
+  case_is_alike2 (last_case _) (last_case _) h _ = h
+  case_is_alike2 (next_case _ _) (next_case _ _) h zero = h.0
+  case_is_alike2 (next_case _ a) (next_case _ b) h (suc k) = case_is_alike2 a b h.1 k
+  case_is_alike2 (last_case _) (next_case _ _) h _ = absurd h
+  case_is_alike2 (next_case _ _) (last_case _) h _ = absurd h
+
+  mod _ {any : A} {other_any : B} {each : Reader A → Cases A} {other_each : Reader B → Cases B}
+      (base : sa any ≡ sb other_any)
+      (step : (f : Reader A) (g : Reader B) → Alike2 f g → CasesAlike2 (each f) (other_each g)) where
+    alike_to2 : (depth : ℕ) → Alike2 (to_a_depth any each depth) (to_a_depth other_any other_each depth)
+    alike_to2 zero _ = base
+    alike_to2 (suc _) (number _) = base
+    alike_to2 (suc depth) (pair variant fields) =
+        case_is_alike2 (each (to_a_depth any each depth)) (other_each (to_a_depth other_any other_each depth))
+          (step (to_a_depth any each depth) (to_a_depth other_any other_each depth) (alike_to2 depth))
+          (number_of variant) fields
+
+    pub by_induction2 : Alike2 (recursively any each) (recursively other_any other_each)
+    unfolding recursively
+    by_induction2 m = alike_to2 (suc (model_size m)) m
+
+-- Whether an `Option` has a value doesn't depend on how the value is read.
+pub some_alike : {A B : Type 0} (r : Reader A) (s : Reader B) (k : ℕ) (x : Model)
+    → is_some (case_at (next_case (making None) (last_case (a_field r (λ t. making (Some t))))) k x)
+      ≡ is_some (case_at (next_case (making None) (last_case (a_field s (λ t. making (Some t))))) k x)
+some_alike _ _ zero _ = refl
+some_alike _ _ (suc _) _ = refl
+
+pub opt_counts : {A B : Type 0} (r : Reader (Tree A)) (s : Reader (Tree B))
+    → ((m : Model) → count (r m) ≡ count (s m)) → (k : ℕ) (x : Model)
+    → count (tree_of (case_at (next_case (making None) (last_case (a_field r (λ t. making (Some t))))) k x))
+      ≡ count (tree_of (case_at (next_case (making None) (last_case (a_field s (λ t. making (Some t))))) k x))
+opt_counts _ _ _ zero _ = refl
+opt_counts _ _ same (suc _) x = same (left_of x)
+
+pub three_counts : {a b c d e f : ℕ} → a ≡ d → b ≡ e → c ≡ f → a + b + c ≡ d + e + f
+three_counts p q r = omega
+
+pub cond_same : (x y : Bool) → x ≡ y → ◌≡◌ {A = ℕ} (cond x 1 0) (cond y 1 0)
+cond_same _ _ p = ap (λ b. cond b 1 0) p
+
+-- How many keys a node has doesn't depend on how its values are read.
+pub node_counts {𝓁} : (D : Declarations) (A B : Type 0) (ends : Ends) (r : Reader A) (s : Reader B) (m : Model)
+    → count (Node-read {𝓁} D A ends r m) ≡ count (Node-read {𝓁} D B ends s m)
+node_counts D A B ends r s = by_induction2 count count
+    {any = Node-any {𝓁} D A ends r} {other_any = Node-any {𝓁} D B ends s}
+    {each = Node-cases {𝓁} D A ends r} {other_each = Node-cases {𝓁} D B ends s} refl
+    λ f g same. λ m. three_counts (cond_same _ _ (some_alike r s _ _)) (opt_counts _ _ same _ _) (opt_counts _ _ same _ _)
+
+-- The root's keys, read with values of either type.
+pub root_counts {𝓁} : (D : Declarations) (A B : Type 0) (ends : Ends) (r : Reader A) (s : Reader B) (v c : Model)
+    → count (node [] (Slot-read {𝓁} D A ends r v) (tree_of (case_at (next_case (making None) (last_case (a_field
+          (boxed-Box-read {𝓁} D (Node-Value A) alloc-Global-Value ends (Node-read {𝓁} D A ends r) (alloc-Global-read {𝓁} D ends))
+          (λ t. making (Some t))))) (number_of (left_of c)) (right_of c))) leaf)
+      ≡ count (node [] (Slot-read {𝓁} D B ends s v) (tree_of (case_at (next_case (making None) (last_case (a_field
+          (boxed-Box-read {𝓁} D (Node-Value B) alloc-Global-Value ends (Node-read {𝓁} D B ends s) (alloc-Global-read {𝓁} D ends))
+          (λ t. making (Some t))))) (number_of (left_of c)) (right_of c))) leaf)
+root_counts D A B ends r s v c =
+    three_counts (cond_same _ _ (some_alike r s (number_of (left_of v)) (right_of v)))
+      (opt_counts _ _ (node_counts {𝓁} D A B ends r s) (number_of (left_of c)) (right_of c)) refl
+
+pub opt_strips : {A B : Type 0} (r : Reader (Tree A)) (s : Reader (Tree B))
+    → ((m : Model) → strip (r m) ≡ strip (s m)) → (k : ℕ) (x : Model)
+    → strip (tree_of (case_at (next_case (making None) (last_case (a_field r (λ t. making (Some t))))) k x))
+      ≡ strip (tree_of (case_at (next_case (making None) (last_case (a_field s (λ t. making (Some t))))) k x))
+opt_strips _ _ _ zero _ = refl
+opt_strips _ _ same (suc _) x = same (left_of x)
+
+pub value_strips : {A B : Type 0} (r : Reader A) (s : Reader B) (k : ℕ) (x : Model)
+    → strip_value (case_at (next_case (making None) (last_case (a_field r (λ t. making (Some t))))) k x)
+      ≡ strip_value (case_at (next_case (making None) (last_case (a_field s (λ t. making (Some t))))) k x)
+value_strips _ _ zero _ = refl
+value_strips _ _ (suc _) _ = refl
+
+pub four_parts : {p : Key} {a b : Option ⊤} {c d e f : Tree ⊤} → a ≡ b → c ≡ d → e ≡ f → node p a c e ≡ node p b d f
+four_parts {p} x y z = λ i. node p (x i) (y i) (z i)
+
+-- The tree of a node, without its values, doesn't depend on how they are read.
+pub node_strips {𝓁} : (D : Declarations) (A B : Type 0) (ends : Ends) (r : Reader A) (s : Reader B) (m : Model)
+    → strip (Node-read {𝓁} D A ends r m) ≡ strip (Node-read {𝓁} D B ends s m)
+node_strips D A B ends r s = by_induction2 strip strip
+    {any = Node-any {𝓁} D A ends r} {other_any = Node-any {𝓁} D B ends s}
+    {each = Node-cases {𝓁} D A ends r} {other_each = Node-cases {𝓁} D B ends s} refl
+    λ f g same. λ m. four_parts (value_strips r s _ _) (opt_strips _ _ same _ _) (opt_strips _ _ same _ _)
+
+pub root_strips {𝓁} : (D : Declarations) (A B : Type 0) (ends : Ends) (r : Reader A) (s : Reader B) (c : Model)
+    → strip (tree_of (case_at (next_case (making None) (last_case (a_field
+          (boxed-Box-read {𝓁} D (Node-Value A) alloc-Global-Value ends (Node-read {𝓁} D A ends r) (alloc-Global-read {𝓁} D ends))
+          (λ t. making (Some t))))) (number_of (left_of c)) (right_of c)))
+      ≡ strip (tree_of (case_at (next_case (making None) (last_case (a_field
+          (boxed-Box-read {𝓁} D (Node-Value B) alloc-Global-Value ends (Node-read {𝓁} D B ends s) (alloc-Global-read {𝓁} D ends))
+          (λ t. making (Some t))))) (number_of (left_of c)) (right_of c)))
+root_strips D A B ends r s c = opt_strips _ _ (node_strips {𝓁} D A B ends r s) (number_of (left_of c)) (right_of c)
+
+pub shaped_alike : {A B : Type 0} (a : Tree A) (b : Tree B) → strip a ≡ strip b → shaped a ≡ true → shaped b ≡ true
+shaped_alike a b same sh = sym (shaped_strip b) ∙ ap shaped (sym same) ∙ shaped_strip a ∙ sh
+
+pub Trie-is_parametric {𝓁} : Trie-is_parametric-goal {𝓁}
+Trie-is_parametric D V ends rd model =
+    let c = left_of (right_of (right_of model)) in
+    (λ it. record { lower = record {
+        counted = it.lower.counted ∙ root_counts {𝓁} D _ V ends (read_code {𝓁}) rd (left_of (right_of model)) c;
+        shaped = shaped_alike _ _ (root_strips {𝓁} D _ V ends (read_code {𝓁}) rd c) it.lower.shaped } },
+     λ it. record { lower = record {
+        counted = it.lower.counted ∙ root_counts {𝓁} D V _ ends rd (read_code {𝓁}) (left_of (right_of model)) c;
+        shaped = shaped_alike _ _ (root_strips {𝓁} D V _ ends rd (read_code {𝓁}) c) it.lower.shaped } })
+
+abbrev pub chain_remove-size {𝓁} : given.chain_remove-size-type {𝓁}
+chain_remove-size V _ at _ = nodes V at.old
