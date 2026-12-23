@@ -10,6 +10,7 @@
 #![total]
 
 ghost { from Rattle.std.specs.Collections.BTree use seen };
+ghost { from std.List use map };
 
 use std::alloc::out_of_memory;
 use std::marker::Model;
@@ -317,6 +318,142 @@ fn chain_remove<V: Drop>(node: &mut Node<V>, key: &[u8]) -> Option<V>
     old
 }
 
+/// The value of `key` among the node and its later siblings, to change in its place.
+fn chain_get_mut<'a, V>(node: &'a mut Node<V>, key: &[u8]) -> Option<&'a mut V>
+    ensures {
+        elim result [
+          | Some value ↦ (specs.lookup node.old key.now ≡ Some value.old) × (node.new ≡ specs.set_at node.old key.now value.new)
+          | None ↦ (specs.lookup node.old key.now ≡ None) × (node.new ≡ node.old)
+        ]
+    }
+{
+    if !heads(&node.piece, key) {
+        return match &mut node.next {
+            None => None,
+            Some(next) => chain_get_mut(next, key),
+        };
+    }
+    if !key.starts_with(&node.piece) {
+        return None;
+    }
+    let p = node.piece.len();
+    if p == key.len() {
+        return match &mut node.value {
+            Slot::Full(value) => Some(value),
+            Slot::Empty => None,
+        };
+    }
+    match &mut node.child {
+        None => None,
+        Some(child) => chain_get_mut(child, &key[p..]),
+    }
+}
+
+/// Puts the keys with a value of the node, its children and its later siblings at the end of `out`, each after
+/// `path`.
+fn collect<V>(node: &Node<V>, path: &mut Vec<u8>, out: &mut Vec<Vec<u8>>)
+    ensures { out.new ≡ out.old ++ specs.prefixed path.old (specs.keys node.now) }
+    ensures { path.new ≡ path.old }
+{
+    let mark = path.len();
+    path.extend_from_slice(&node.piece);
+    match &node.value {
+        Slot::Full(_) => out.push(path.clone()),
+        Slot::Empty => {}
+    }
+    match &node.child {
+        None => {}
+        Some(child) => collect(child, path, out),
+    }
+    path.truncate(mark);
+    match &node.next {
+        None => {}
+        Some(next) => collect(next, path, out),
+    }
+}
+
+/// Puts the keys with a value of the node, its children and its later siblings at the end of `out`, each after
+/// `path` and with its value.
+fn collect_entries<'a, V>(node: &'a Node<V>, path: &mut Vec<u8>, out: &mut Vec<(Vec<u8>, &'a V)>)
+    ensures { map (λ e. (e.0, e.1.now)) out.new ≡ map (λ e. (e.0, e.1.now)) out.old ++ specs.shift path.old (specs.entries node.now) }
+    ensures { path.new ≡ path.old }
+{
+    let mark = path.len();
+    path.extend_from_slice(&node.piece);
+    match &node.value {
+        Slot::Full(value) => out.push((path.clone(), value)),
+        Slot::Empty => {}
+    }
+    match &node.child {
+        None => {}
+        Some(child) => collect_entries(child, path, out),
+    }
+    path.truncate(mark);
+    match &node.next {
+        None => {}
+        Some(next) => collect_entries(next, path, out),
+    }
+}
+
+/// Puts the values of the node, its children and its later siblings at the end of `out`.
+fn collect_values<'a, V>(node: &'a Node<V>, out: &mut Vec<&'a V>)
+    ensures { map (λ it. it.now) out.new ≡ map (λ it. it.now) out.old ++ specs.values node.now }
+{
+    match &node.value {
+        Slot::Full(value) => out.push(value),
+        Slot::Empty => {}
+    }
+    match &node.child {
+        None => {}
+        Some(child) => collect_values(child, out),
+    }
+    match &node.next {
+        None => {}
+        Some(next) => collect_values(next, out),
+    }
+}
+
+/// Puts the keys with a value that start with `key`, among the node and its later siblings, at the end of `out`, each
+/// after `path`.
+fn chain_descendants<V>(node: &Node<V>, key: &[u8], path: &mut Vec<u8>, out: &mut Vec<Vec<u8>>)
+    ensures { out.new ≡ out.old ++ specs.prefixed path.old (specs.descendants node.now key.now) }
+    ensures { path.new ≡ path.old }
+{
+    if !heads(&node.piece, key) {
+        match &node.next {
+            None => {}
+            Some(next) => chain_descendants(next, key, path, out),
+        }
+        return;
+    }
+    if node.piece.starts_with(key) {
+        let mark = path.len();
+        path.extend_from_slice(&node.piece);
+        match &node.value {
+            Slot::Full(_) => out.push(path.clone()),
+            Slot::Empty => {}
+        }
+        match &node.child {
+            None => {}
+            Some(child) => collect(child, path, out),
+        }
+        path.truncate(mark);
+        return;
+    }
+    if !key.starts_with(&node.piece) {
+        return;
+    }
+    match &node.child {
+        None => {}
+        Some(child) => {
+            let mark = path.len();
+            path.extend_from_slice(&node.piece);
+            chain_descendants(child, &key[node.piece.len()..], path, out);
+            path.truncate(mark);
+        }
+    }
+}
+
 impl<V> Trie<V> {
     /// An empty trie.
     pub fn new() -> Trie<V>
@@ -384,6 +521,134 @@ impl<V> Trie<V> {
             None => best,
             Some(first) => chain_ancestor(first, key, 0, best),
         }
+    }
+
+    /// The keys with a value, each once, in the order of the tree: a node's own key, then those below it, then those
+    /// of its later siblings. Siblings are in the order they were made, so this is not the order of the bytes.
+    pub fn keys(&self) -> Vec<Vec<u8>>
+        ensures { result ≡ specs.keys self.now }
+        ensures { specs.distinct result ≡ true }
+        ensures { (k : specs.Key) → specs.member k result ≡ specs.is_some (specs.lookup self.now k) }
+    {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        match &self.value {
+            Slot::Full(_) => out.push(Vec::new()),
+            Slot::Empty => {}
+        }
+        match &self.children {
+            None => {}
+            Some(first) => collect(first, &mut path, &mut out),
+        }
+        out
+    }
+
+    /// The keys with a value that start with `key`, each once, in the order of `keys`. It goes down to where `key`
+    /// ends, and collects that part of the tree only.
+    pub fn descendant_keys(&self, key: &[u8]) -> Vec<Vec<u8>>
+        ensures { result ≡ specs.under key.now (specs.keys self.now) }
+        ensures { specs.distinct result ≡ true }
+        ensures { (k : specs.Key) → specs.member k result ≡ (specs.is_prefix key.now k && specs.is_some (specs.lookup self.now k)) }
+    {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        if key.len() == 0 {
+            match &self.value {
+                Slot::Full(_) => out.push(Vec::new()),
+                Slot::Empty => {}
+            }
+            match &self.children {
+                None => {}
+                Some(first) => collect(first, &mut path, &mut out),
+            }
+        } else {
+            match &self.children {
+                None => {}
+                Some(first) => chain_descendants(first, key, &mut path, &mut out),
+            }
+        }
+        out
+    }
+
+    /// The value of `key`, to change in its place. After a change, `key` maps to the new value and every other key to
+    /// what it mapped to before.
+    pub fn get_mut(&mut self, key: &[u8]) -> Option<&mut V>
+        ensures {
+            elim result [
+              | Some value ↦ (specs.lookup self.old key.now ≡ Some value.old)
+                  × ((k : specs.Key) → specs.lookup self.new k ≡ cond (specs.same_key k key.now) (Some value.new) (specs.lookup self.old k))
+              | None ↦ (specs.lookup self.old key.now ≡ None) × (self.new ≡ self.old)
+            ]
+        }
+    {
+        if key.len() == 0 {
+            return match &mut self.value {
+                Slot::Full(value) => Some(value),
+                Slot::Empty => None,
+            };
+        }
+        match &mut self.children {
+            None => None,
+            Some(first) => chain_get_mut(first, key),
+        }
+    }
+
+    /// The lengths of all prefixes of `key` that have a value, `key` itself included, from the shortest. It looks
+    /// up each prefix in turn, so it takes time in the square of the key's length.
+    pub fn get_all_ancestor_lens(&self, key: &[u8]) -> Vec<usize>
+        ensures { result ≡ specs.ancestor_lens self.now key.now }
+    {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i <= key.len() {
+            if self.contains_key(&key[..i]) {
+                out.push(i);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Each key with a value and its value, in the order of `keys`.
+    pub fn iter(&self) -> Vec<(Vec<u8>, &V)>
+        ensures { map (λ e. (e.0, e.1.now)) result ≡ specs.entries self.now }
+        ensures { specs.firsts (specs.entries self.now) ≡ specs.keys self.now }
+        ensures { (k : specs.Key) (x : _) → specs.listed k x (specs.entries self.now) → specs.lookup self.now k ≡ Some x }
+    {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        match &self.value {
+            Slot::Full(value) => out.push((Vec::new(), value)),
+            Slot::Empty => {}
+        }
+        match &self.children {
+            None => {}
+            Some(first) => collect_entries(first, &mut path, &mut out),
+        }
+        out
+    }
+
+    /// The values, in the order of `keys`.
+    pub fn values(&self) -> Vec<&V>
+        ensures { map (λ it. it.now) result ≡ specs.values self.now }
+    {
+        let mut out = Vec::new();
+        match &self.value {
+            Slot::Full(value) => out.push(value),
+            Slot::Empty => {}
+        }
+        match &self.children {
+            None => {}
+            Some(first) => collect_values(first, &mut out),
+        }
+        out
+    }
+
+    /// The number of keys with a value that start with `key`.
+    pub fn descendant_count(&self, key: &[u8]) -> usize
+        ensures { result ≡ length (specs.under key.now (specs.keys self.now)) }
+    {
+        self.descendant_keys(key).len()
     }
 }
 

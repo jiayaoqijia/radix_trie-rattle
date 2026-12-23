@@ -9,12 +9,15 @@ pub mod Keys
 pub mod Shape
 pub mod Remove
 pub mod Ancestor
+pub mod Descendants
+pub mod Entries
+pub mod Mutate
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Traits.Cmp use list_eq
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, ◌++◌, eqb, false, length, drop, take, true, ℕ, ◌&&◌, ◌∷◌, ◌≡◌, ◌+◌,
-    not, ◌||◌, ⊤
+    not, ◌||◌, ⊤, ◌⊎◌
 
 abbrev pub Key : Type 0
 Key = List ℕ
@@ -201,3 +204,73 @@ mod _ {V : Type 0} where
             (walk ch (drop (length p) r) (d + length p) (cond (is_some v) (Some (d + length p)) b)))
           b)
         (walk nx r d b)
+
+-- The keys of a list that start with `p`, in their order.
+abbrev pub under : Key → List Key → List Key
+under _ [] = []
+under p (k ∷ ks) = cond (is_prefix p k) [ k ] [] ++ under p ks
+
+mod _ {V : Type 0} where
+  -- The keys with a value that start with `key`, as `descendant_keys` collects them: it goes down to the node where
+  -- `key` ends, and takes the keys of that node and its children.
+  abbrev pub descendants : Tree V → Key → List Key
+  descendants leaf _ = []
+  descendants (node p v ch nx) key =
+      cond (heads p key)
+        (cond (is_prefix key p)
+          (cond (is_some v) [ p ] [] ++ prefixed p (keys ch))
+          (cond (is_prefix p key) (prefixed p (descendants ch (drop (length p) key))) []))
+        (descendants nx key)
+
+mod _ {V : Type 0} where
+  -- The key and value of a node, if it has a value.
+  abbrev pub own : Key → Option V → List (Key × V)
+  own _ None = []
+  own p (Some x) = [ (p, x) ]
+
+  abbrev pub shift : Key → List (Key × V) → List (Key × V)
+  shift _ [] = []
+  shift p ((k, x) ∷ es) = (p ++ k, x) ∷ shift p es
+
+  -- The keys with a value and their values, in the order of `keys`.
+  abbrev pub entries : Tree V → List (Key × V)
+  entries leaf = []
+  entries (node p v ch nx) = own p v ++ (shift p (entries ch) ++ entries nx)
+
+  abbrev pub firsts : List (Key × V) → List Key
+  firsts [] = []
+  firsts ((k, _) ∷ es) = k ∷ firsts es
+
+  abbrev pub seconds : List (Key × V) → List V
+  seconds [] = []
+  seconds ((_, x) ∷ es) = x ∷ seconds es
+
+  -- The values, in the order of `keys`.
+  abbrev pub values : Tree V → List V
+  values t = seconds (entries t)
+
+  -- The pair is in the list.
+  abbrev pub listed : Key → V → List (Key × V) → Type 0
+  listed _ _ [] = ⊥
+  listed k x ((j, y) ∷ es) = ((k ≡ j) × (x ≡ y)) ⊎ listed k x es
+
+mod _ {V : Type 0} where
+  -- The lengths below `n` of the prefixes of `key` that have a value, from the shortest.
+  abbrev pub lens_below : Tree V → Key → ℕ → List ℕ
+  lens_below _ _ zero = []
+  lens_below t key (suc n) = lens_below t key n ++ cond (is_some (lookup t (take n key))) [ n ] []
+
+  -- The lengths of all prefixes of `key` that have a value, `key` itself included, from the shortest.
+  abbrev pub ancestor_lens : Tree V → Key → List ℕ
+  ancestor_lens t key = lens_below t key (suc (length key))
+
+mod _ {V : Type 0} where
+  -- The chain with the value of `key` replaced by `x`, as `get_mut` lets a caller change it.
+  abbrev pub set_at : Tree V → Key → V → Tree V
+  set_at leaf _ _ = leaf
+  set_at (node p v ch nx) key x =
+      cond (heads p key)
+        (cond (is_prefix p key)
+          (cond (eqb (length p) (length key)) (node p (Some x) ch nx) (node p v (set_at ch (drop (length p) key) x) nx))
+          (node p v ch nx))
+        (node p v ch (set_at nx key x))

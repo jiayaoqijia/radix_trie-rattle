@@ -1,0 +1,128 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A change through `get_mut`: the key maps to the new value, every other key to what it mapped to, and the skeleton of
+-- the tree stays, so its shape and count do.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, count, heads, is_prefix, is_some, leaf, lookup, node, same_key, set_at, shaped, strip, strip_value
+from Rattle.radix_trie.specs.Keys use count_strip, shaped_strip
+from Rattle.radix_trie.specs.Lemmas use bool_cases, prefix_whole, same_key_eq, same_key_refl
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, true, ℕ, ⊤, ◌&&◌, ◌+◌,
+    ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌<◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub same_drop : (p k j : Key) → is_prefix p k ≡ true → is_prefix p j ≡ true
+    → same_key k j ≡ same_key (drop (length p) k) (drop (length p) j)
+same_drop [] k j _ _ = grind
+same_drop (_ ∷ _) [] _ bad _ = absurd (grind only (bad))
+same_drop (_ ∷ _) (_ ∷ _) [] _ bad = absurd (grind only (bad))
+same_drop (x ∷ xs) (y ∷ ys) (z ∷ zs) h1 h2 =
+    let rest = same_drop xs ys zs (grind only (h1)) (grind only (h2)) in
+    grind (h1, h2, rest)
+
+-- Two keys are apart if a fact about one fails for the other.
+pub apart : (k key : Key) (b : Key → Bool) → b k ≡ true → b key ≡ false → same_key k key ≡ false
+apart k key b hk hkey = elim (bool_cases (same_key k key)) [
+  | inl s ↦ absurd (grind only (hk, hkey, same_key_eq k key s))
+  | inr s ↦ s
+]
+
+mod _ {V : Type 0} where
+  pub set_lookup : (t : Tree V) (key : Key) (x w : V) → lookup t key ≡ Some w
+      → (k : Key) → lookup (set_at t key x) k ≡ cond (same_key k key) (Some x) (lookup t k)
+  set_lookup leaf _ _ _ bad _ = absurd (grind only (bad))
+  set_lookup (node p v ch nx) key x w found k = elim (bool_cases (heads p key)) [
+    | inr hkey ↦
+        let st : set_at (node p v ch nx) key x ≡ node p v ch (set_at nx key x) = grind only (hkey) in
+        let below : lookup nx key ≡ Some w = grind only (found, hkey) in
+        rw st (elim (bool_cases (heads p k)) [
+          | inl hk ↦
+              let s = apart k key (heads p) hk hkey in
+              grind only (hk, s)
+          | inr hk ↦ grind only (hk, set_lookup nx key x w below k)
+        ])
+    | inl hkey ↦ elim (bool_cases (is_prefix p key)) [
+        | inr pkey ↦ absurd (grind only (found, hkey, pkey))
+        | inl pkey ↦ elim (bool_cases (eqb (length p) (length key))) [
+            | inl lkey ↦
+                let st : set_at (node p v ch nx) key x ≡ node p (Some x) ch nx = grind only (hkey, pkey, lkey) in
+                rw st (elim (bool_cases (same_key k key)) [
+                  | inl s ↦
+                      let e : k ≡ key = same_key_eq k key s in
+                      grind only (s, e, hkey, pkey, lkey)
+                  | inr s ↦ elim (bool_cases (heads p k)) [
+                      | inr hk ↦ grind only (s, hk)
+                      | inl hk ↦ elim (bool_cases (is_prefix p k)) [
+                          | inr pk ↦ grind only (s, hk, pk)
+                          | inl pk ↦ elim (bool_cases (eqb (length p) (length k))) [
+                              | inr lk ↦ grind only (s, hk, pk, lk)
+                              | inl lk ↦
+                                  let e1 : p ≡ k = prefix_whole p k pk (grind only (lk)) in
+                                  let e2 : p ≡ key = prefix_whole p key pkey (grind only (lkey)) in
+                                  let e : k ≡ key = sym e1 ∙ e2 in
+                                  absurd (grind only (s, subst (λ j. same_key j key ≡ true) (sym e) (same_key_refl key)))
+                            ]
+                        ]
+                    ]
+                ])
+            | inr lkey ↦
+                let r = drop (length p) key in
+                let st : set_at (node p v ch nx) key x ≡ node p v (set_at ch r x) nx = grind only (hkey, pkey, lkey) in
+                let below : lookup ch r ≡ Some w = grind only (found, hkey, pkey, lkey) in
+                rw st (elim (bool_cases (heads p k)) [
+                  | inr hk ↦ grind only (hk, apart k key (λ j. not (heads p j)) (grind only (hk)) (grind only (hkey)))
+                  | inl hk ↦ elim (bool_cases (is_prefix p k)) [
+                      | inr pk ↦ grind only (hk, pk, apart k key (λ j. not (is_prefix p j)) (grind only (pk)) (grind only (pkey)))
+                      | inl pk ↦ elim (bool_cases (eqb (length p) (length k))) [
+                          | inl lk ↦
+                              let s : same_key k key ≡ false = elim (bool_cases (same_key k key)) [
+                                | inl y ↦ absurd (grind only (lk, lkey, same_key_eq k key y))
+                                | inr y ↦ y
+                              ] in
+                              grind only (hk, pk, lk, s)
+                          | inr lk ↦
+                              let sd = same_drop p k key pk pkey in
+                              let rest = set_lookup ch r x w below (drop (length p) k) in
+                              grind only (hk, pk, lk, sd, rest)
+                        ]
+                    ]
+                ])
+          ]
+      ]
+  ]
+
+  pub strip_set : (t : Tree V) (key : Key) (x w : V) → lookup t key ≡ Some w → strip (set_at t key x) ≡ strip t
+  strip_set leaf _ _ _ _ = refl
+  strip_set (node p v ch nx) key x w found = elim (bool_cases (heads p key)) [
+    | inr hkey ↦
+        let st : set_at (node p v ch nx) key x ≡ node p v ch (set_at nx key x) = grind only (hkey) in
+        let rest = strip_set nx key x w (grind only (found, hkey)) in
+        rw (st, rest) refl
+    | inl hkey ↦ elim (bool_cases (is_prefix p key)) [
+        | inr pkey ↦ absurd (grind only (found, hkey, pkey))
+        | inl pkey ↦ elim (bool_cases (eqb (length p) (length key))) [
+            | inl lkey ↦
+                let st : set_at (node p v ch nx) key x ≡ node p (Some x) ch nx = grind only (hkey, pkey, lkey) in
+                let vis : v ≡ Some w = grind only (found, hkey, pkey, lkey) in
+                rw (st, vis) refl
+            | inr lkey ↦
+                let st : set_at (node p v ch nx) key x ≡ node p v (set_at ch (drop (length p) key) x) nx =
+                    grind only (hkey, pkey, lkey) in
+                let rest = strip_set ch (drop (length p) key) x w (grind only (found, hkey, pkey, lkey)) in
+                rw (st, rest) refl
+          ]
+      ]
+  ]
+
+  pub count_same : (a b : Tree V) → strip a ≡ strip b → count a ≡ count b
+  count_same a b e = sym (count_strip a) ∙ ap count e ∙ count_strip b
+
+  pub shaped_same : (a b : Tree V) → strip a ≡ strip b → shaped a ≡ shaped b
+  shaped_same a b e = sym (shaped_strip a) ∙ ap shaped e ∙ shaped_strip b
+
+  -- At the root, a key that isn't empty is looked up among the children.
+  pub root_lookup : (v : Option V) (c : Tree V) (k : Key) → 0 < length k → lookup (node [] v c leaf) k ≡ lookup c k
+  root_lookup _ _ [] bad = absurd (omega only (bad))
+  root_lookup _ _ (_ ∷ _) _ = grind

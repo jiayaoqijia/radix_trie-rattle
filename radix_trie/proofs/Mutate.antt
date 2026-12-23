@@ -1,0 +1,189 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `get_mut`: the value that it lends, and the tree after a change through it.
+from RattleGenerated.Prelude use ThisTarget
+mod Mutate ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-PartialEq-for-u8-eq as u8_eq
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.radix_trie.crate.needs use
+    chain_get_mut-returns-then-not-starts_with-goal, chain_get_mut-returns-then-p-len-goal, chain_get_mut-returns-goal,
+    impl-Trie-V-get_mut-invariant_of-self-2-goal, impl-Trie-V-get_mut-returns-goal
+from Rattle.radix_trie.crate.proofs.Get use starts_is_prefix
+from Rattle.radix_trie.specs use
+    Key, Tree, count, heads, is_prefix, is_some, leaf, lookup, node, same_key, set_at, shaped, strip, strip_value, tree_of
+from Rattle.radix_trie.specs.Mutate use count_same, root_lookup, set_lookup, shaped_same, strip_set
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌∷◌, ◌≡◌, ◌<◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub chain_get_mut-returns-then-not-starts_with {𝓁} : chain_get_mut-returns-then-not-starts_with-goal {𝓁}
+chain_get_mut-returns-then-not-starts_with _ known =
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let npq : is_prefix piece key ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let lk : lookup (node piece known.fields_of-node.value (tree_of known.fields_of-node.child)
+          (tree_of known.fields_of-node.next)) key ≡ None = grind only (hd, npq) in
+    (rw known.fields_of-node.is lk, known.end-node)
+
+pub chain_get_mut-returns-then-p-len {𝓁} : chain_get_mut-returns-then-p-len-goal {𝓁}
+chain_get_mut-returns-then-p-len _ known =
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pq : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let e : eqb (length piece) (length key) ≡ true =
+        grind only (known.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+    let lk : lookup (node piece v ch nx) key ≡ v = grind only (hd, pq, e) in
+    let st : (x : _) → set_at (node piece v ch nx) key x ≡ node piece (Some x) ch nx = λ x. grind only (hd, pq, e) in
+    elim known.match-value.branch [
+      | inl way ↦ rw (way.value-2-is, known.fields_of-node.is, known.end-node, known.end-value, way.value-is)
+          (lk ∙ way.in-Full.is, sym (st way.borrow-value-in-Full.new))
+      | inr way ↦ rw (way.value-2-is, known.fields_of-node.is, known.end-node, known.end-value, way.value-is)
+          (lk ∙ way.in-Empty.is, refl)
+    ]
+
+pub chain_get_mut-returns {𝓁} : chain_get_mut-returns-goal {𝓁}
+chain_get_mut-returns _ known =
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let pq : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-not-starts_with.is in
+    let e : eqb (length piece) (length key) ≡ false =
+        grind only (known.if-p-len.is, known.len-p.ensures.value, known.len.ensures.value) in
+    let r = drop (length piece) key in
+    let lk : lookup (node piece v ch nx) key ≡ lookup ch r = grind only (hd, pq, e) in
+    let st : (x : _) → set_at (node piece v ch nx) key x ≡ node piece v (set_at ch r x) nx = λ x. grind only (hd, pq, e) in
+    elim known.match-child.branch [
+      | inl way ↦
+          let none : lookup ch r ≡ None = ap (λ c. lookup (tree_of c) r) way.in-None-child.is in
+          rw (way.value-2-is, known.fields_of-node.is, known.end-node, known.end-value, way.value-is) (lk ∙ none, refl)
+      | inr way ↦
+          let X = way.deref_mut-child.result in
+          let f0 = way.in-Some-child.field-0 in
+          let xold : X.old ≡ f0 = grind only (way.deref_mut-child.ensures.value) in
+          let xnew : way.borrow-child-in-Some.new ≡ X.new = grind only (way.deref_mut-child.ensures.unnamed-2) in
+          let chis : ch ≡ f0 = ap tree_of way.in-Some-child.is in
+          let rest : way.index.result.now ≡ r = way.index.ensures.value ∙ ap (λ n. drop n key) known.len-p.ensures.value in
+          let lk' : lookup (node piece v ch nx) key ≡ lookup X.old way.index.result.now = lk ∙ rw (chis, xold, rest) refl in
+          let st' : (x : _) → set_at (node piece v ch nx) key x ≡ node piece v (set_at X.old way.index.result.now x) nx =
+              λ x. st x ∙ rw (chis, xold, rest) refl in
+          rw (way.value-2-is, known.fields_of-node.is, known.end-node, known.end-value, way.value-is, xnew)
+            (elim way.chain_get_mut-in-Some.result as (λ res.
+                elim res [
+                  | Some value ↦ (lookup X.old way.index.result.now ≡ Some value.old)
+                      × (X.new ≡ set_at X.old way.index.result.now value.new)
+                  | None ↦ (lookup X.old way.index.result.now ≡ None) × (X.new ≡ X.old)
+                ] →
+                elim res [
+                  | Some value ↦ (lookup (node piece v ch nx) key ≡ Some value.old)
+                      × (node piece v X.new nx ≡ set_at (node piece v ch nx) key value.new)
+                  | None ↦ (lookup (node piece v ch nx) key ≡ None) × (node piece v X.new nx ≡ node piece v ch nx)
+                ]) [
+              | Some value ↦ λ h. (lk' ∙ h.0, ap (λ c. node piece v c nx) h.1 ∙ sym (st' value.new))
+              | None ↦ λ h. (lk' ∙ h.0, ap (λ c. node piece v c nx) (h.1 ∙ xold ∙ sym chis))
+            ] way.chain_get_mut-in-Some.ensures.value)
+    ]
+
+pub impl-Trie-V-get_mut-invariant_of-self-2 {𝓁} : impl-Trie-V-get_mut-invariant_of-self-2-goal {𝓁}
+impl-Trie-V-get_mut-invariant_of-self-2 _ known =
+    let v = known.fields_of-self.value in
+    let key = known.args.key.now in
+    let old = known.invariant_of-self in
+    let same : strip (tree_of known.borrow-children.new) ≡ strip (tree_of known.fields_of-self.children) =
+        elim known.match-children.branch [
+          | inl way ↦ ap (λ c. strip (tree_of c)) (known.end-value ∙ way.value-is)
+          | inr way ↦
+              let X = way.deref_mut-first.result in
+              let xold : X.old ≡ way.in-Some.field-0 = grind only (way.deref_mut-first.ensures.value) in
+              let xnew : way.borrow-first.new ≡ X.new = grind only (way.deref_mut-first.ensures.unnamed-2) in
+              let kept : strip X.new ≡ strip X.old = elim way.chain_get_mut.result as (λ res.
+                  elim res [
+                    | Some value ↦ (lookup X.old key ≡ Some value.old) × (X.new ≡ set_at X.old key value.new)
+                    | None ↦ (lookup X.old key ≡ None) × (X.new ≡ X.old)
+                  ] → strip X.new ≡ strip X.old) [
+                | Some value ↦ λ h. ap strip h.1 ∙ strip_set X.old key value.new value.old h.0
+                | None ↦ λ h. ap strip h.1
+              ] way.chain_get_mut.ensures.value in
+              ap (λ c. strip (tree_of c)) (known.end-value ∙ way.value-is) ∙ ap strip xnew ∙ kept
+                ∙ ap strip (xold ∙ sym (ap tree_of way.in-Some.is))
+        ] in
+    let a = tree_of known.borrow-children.new in
+    let b = tree_of known.fields_of-self.children in
+    record {
+      counted = old.counted ∙ count_same (node [] v b leaf) (node [] v a leaf) (ap (λ s. node [] (strip_value v) s leaf) (sym same));
+      shaped = shaped_same a b same ∙ old.shaped }
+
+pub impl-Trie-V-get_mut-returns {𝓁} : impl-Trie-V-get_mut-returns-goal {𝓁}
+impl-Trie-V-get_mut-returns _ known =
+    let v = known.fields_of-self.value in
+    let key = known.args.key.now in
+    let ch = tree_of known.fields_of-self.children in
+    let pos : 0 < length key = grind only (known.if-len-eq0.is, known.len.ensures.value) in
+    let at_root : lookup (node [] v ch leaf) key ≡ lookup ch key = root_lookup v ch key pos in
+    rw known.fields_of-self.is (elim known.match-children.branch [
+      | inl way ↦
+          let none : lookup ch key ≡ None = ap (λ c. lookup (tree_of c) key) way.in-None.is in
+          rw (way.value-2-is, known.end-self, known.end-value, way.value-is) (at_root ∙ none, refl)
+      | inr way ↦
+          let X = way.deref_mut-first.result in
+          let f0 = way.in-Some.field-0 in
+          let xold : X.old ≡ f0 = grind only (way.deref_mut-first.ensures.value) in
+          let xnew : way.borrow-first.new ≡ X.new = grind only (way.deref_mut-first.ensures.unnamed-2) in
+          let chis : ch ≡ X.old = ap tree_of way.in-Some.is ∙ sym xold in
+          let lk : lookup (node [] v ch leaf) key ≡ lookup X.old key = at_root ∙ ap (λ c. lookup c key) chis in
+          rw (way.value-2-is, known.end-self, known.end-value, way.value-is, xnew)
+            (elim way.chain_get_mut.result as (λ res.
+                elim res [
+                  | Some value ↦ (lookup X.old key ≡ Some value.old) × (X.new ≡ set_at X.old key value.new)
+                  | None ↦ (lookup X.old key ≡ None) × (X.new ≡ X.old)
+                ] →
+                elim res [
+                  | Some value ↦ (lookup (node [] v ch leaf) key ≡ Some value.old)
+                      × ((k : Key) → lookup (node [] v X.new leaf) k
+                          ≡ cond (same_key k key) (Some value.new) (lookup (node [] v ch leaf) k))
+                  | None ↦ (lookup (node [] v ch leaf) key ≡ None) × (node [] v X.new leaf ≡ node [] v ch leaf)
+                ]) [
+              | Some value ↦ λ h. (lk ∙ h.0, λ k. elim k as (λ j. lookup (node [] v X.new leaf) j
+                    ≡ cond (same_key j key) (Some value.new) (lookup (node [] v ch leaf) j)) [
+                  | [] ↦
+                      let s : same_key [] key ≡ false = elim key as (λ q. 0 < length q → same_key [] q ≡ false) [
+                        | [] ↦ λ bad. absurd (omega only (bad))
+                        | _ ∷ _ ↦ λ _. refl
+                      ] pos in
+                      rw s refl
+                  | z ∷ zs ↦
+                      let nz : 0 < length (z ∷ zs) = omega in
+                      root_lookup v X.new (z ∷ zs) nz ∙ ap (λ c. lookup c (z ∷ zs)) h.1
+                        ∙ set_lookup X.old key value.new value.old h.0 (z ∷ zs)
+                        ∙ ap (λ r. cond (same_key (z ∷ zs) key) (Some value.new) r)
+                            (sym (root_lookup v ch (z ∷ zs) nz ∙ ap (λ c. lookup c (z ∷ zs)) chis))
+                ])
+              | None ↦ λ h. (lk ∙ h.0, ap (λ c. node [] v c leaf) (h.1 ∙ sym chis))
+            ] way.chain_get_mut.ensures.value)
+    ])

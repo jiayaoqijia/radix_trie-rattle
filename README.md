@@ -45,19 +45,24 @@
 > nobody has audited this code for security. The interface may change without notice.
 
 > [!IMPORTANT]
-> **What is proved, what is only tested, and what is missing.** The tree of the crate, with its lookups, `insert` and
-> `remove`. Going through the entries and the parts of the tree (`SubTrie`) are missing.
+> **What is proved, what is only tested, and what is missing.** The tree of the crate, with its lookups, `insert`,
+> `remove` and `get_mut`, the keys under a prefix, and the lists of keys, values and pairs. The crate's `SubTrie` and
+> its lazy iterators are missing.
 >
 > - **Proved**, for every key and value: `get` and `contains_key` give what the tree maps the key to. `insert` gives
 >   back the old value, and afterwards the key maps to the new value and every other key to what it mapped to before.
 >   `remove` gives back the old value, and afterwards the key maps to nothing and every other key to what it mapped to
->   before. `get_ancestor_value` and `get_ancestor_len` give the longest prefix of the key that has a value. `len` is
->   the number of keys with a value. The tree keeps its shape. Nothing panics, and every call ends.
+>   before. A change through `get_mut` does the same with the new value. `get_ancestor_value` and `get_ancestor_len`
+>   give the longest prefix of the key that has a value, and `get_all_ancestor_lens` the length of each, from the
+>   shortest. `descendant_keys` gives exactly the stored keys that start with a prefix, each once. `keys`, `values`
+>   and `iter` list every key, value and pair, in one order, and each pair is what `lookup` gives. `len` is the number
+>   of keys with a value. The tree keeps its shape. Nothing panics, and every call ends.
 > - **Only tested**: that the answers are those of `radix_trie` 0.3.1, in 238,065 cases.
-> - **Missing**: `get_mut`, `iter`, `keys`, `values`, the descendants, `get_all_ancestor_lens`, `SubTrie` and
->   `get_ancestor`.
-> - **Limits**: keys are byte strings. Children are a list, so a node with many children is slower to search than in
->   the crate.
+> - **Missing**: `SubTrie`, with `get_ancestor`, `get_raw_ancestor` and `get_raw_descendant`; `iter_mut`; iterators
+>   that are lazy.
+> - **Limits**: keys are byte strings. `keys`, `values`, `iter` and `descendant_keys` give a `Vec`, in the order of the
+>   tree, which is the order in which siblings were made and not that of the bytes. `get_all_ancestor_lens` looks up
+>   each prefix in turn. Children are a list, so a node with many children is slower to search than in the crate.
 
 A `Trie<V>` maps byte strings to values, as `Trie<Vec<u8>, V>` of `radix_trie` does. It is a radix tree: each node
 holds a piece of a key, and the keys that go on from there are among its children. Besides `get` and `insert` it finds
@@ -88,9 +93,11 @@ assert!(routes.get_ancestor_value(b"/api/v2/users") == Some(&5));
 | After `insert`, the key maps to the new value, and every other key to what it mapped to before | **Proved** |
 | After `remove`, the key maps to nothing, and every other key to what it mapped to before | **Proved** |
 | `len` is the number of keys with a value | **Proved** |
+| `descendant_keys` gives exactly the stored keys that start with the prefix, each once | **Proved** |
+| Each pair of `iter` is what `lookup` gives, and its keys are those of `keys` | **Proved** |
 | `get_ancestor_value` gives the value of the longest prefix of the key that has a value | **Proved** |
 | It gives the same answers as the Rust crate, in 238,065 cases | **Tested** |
-| `get`, `insert` and `remove` take about half the time of the Rust crate, `get_ancestor_value` about two thirds | **Measured**, on one machine |
+| `get`, `insert` and `remove` take about half the time of the Rust crate, `get_ancestor_value` about two thirds, and the keys under a prefix a fifth | **Measured**, on one machine |
 
 **Related work.** A search on GitHub found no other trie in Rattle.
 
@@ -222,7 +229,12 @@ flowchart LR
 | `get`, `contains_key` | `lookup` of the key: its value, or `None` |
 | `insert` | `lookup` of the key before; and afterwards, for every key `k`, `lookup k` is the new value if `k` is the key, and what it was before if not |
 | `remove` | `lookup` of the key before; and afterwards, for every key `k`, `lookup k` is `None` if `k` is the key, and what it was before if not |
+| `get_mut` | With `Some(v)`: `lookup` of the key was the value that `v` points to, and afterwards every key `k` maps to what `v` was set to if `k` is the key, and to what it mapped to before if not. With `None`: the key had no value, and nothing changes |
 | `get_ancestor_len`, `get_ancestor_value` | The length of the longest prefix of the key, the key itself included, that `lookup` gives a value, and that value |
+| `get_all_ancestor_lens` | The length of each prefix of the key, the key itself included, that `lookup` gives a value, from the shortest |
+| `keys` | `keys` of the tree: each key that `lookup` gives a value, once |
+| `descendant_keys`, `descendant_count` | Those of `keys` that start with the prefix, in their order, and how many there are |
+| `iter`, `values` | `entries` of the tree, the pairs of key and value in the order of `keys`, and their values. Every pair is what `lookup` gives its key |
 
 Every trie is `shaped`, by its invariant: each node but the root has a piece that isn't empty, the pieces of siblings
 start with different bytes, and a node without a value has at least two children. Nothing panics, and every call
@@ -260,7 +272,7 @@ Lines, without comments and blank ones:
 
 | Code | Contracts and specification | Proofs |
 |--:|--:|--:|
-| 307 | 194 | 1,941 |
+| 507 | 278 | 3,141 |
 
 Most of the proofs are about `insert` and `remove`. A key that leaves a node's piece inside it splits the node in two,
 and 20 lemmas about `common`, `is_prefix` and `lookup` show that every other key still finds what it found. `remove`
@@ -291,6 +303,14 @@ both share, and the rest of the piece goes to a new child with the node's old va
 **`remove`** walks down to the key and takes its value. A node that is left with no value and no children leaves its
 chain, and one with no value and a single child is joined to it, so the tree keeps its shape.
 
+**`descendant_keys`** walks down to the node where the prefix ends, as `get` does, and collects the keys of that
+node and of the nodes below it only. A theorem says that this is the list of `keys` with those that don't start with
+the prefix left out. `keys`, `values` and `iter` collect the whole tree in the same order.
+
+**`get_mut`** walks down as `get` does and lends the value in its node. Its contract says what the tree is after any
+value is written through it, and the trie keeps its shape and its count, since a change of a value leaves the skeleton
+of the tree as it was.
+
 **`get_ancestor_len`** walks down once, and keeps the length of the last key on the way that has a value. A theorem
 says that this is the longest prefix of the key that `lookup` gives a value, as the definition `ancestor_len` says.
 `get_ancestor_value` then looks that prefix up.
@@ -304,16 +324,20 @@ but a node with many children is slower to search.
 |:--|:--|
 | Making one | `new` |
 | Size | `len`, `is_empty` |
-| One key | `get`, `contains_key`, `insert`, `remove` |
-| Ancestors | `get_ancestor_value`, `get_ancestor_len` |
+| One key | `get`, `get_mut`, `contains_key`, `insert`, `remove` |
+| Ancestors | `get_ancestor_value`, `get_ancestor_len`, `get_all_ancestor_lens` |
+| Descendants | `descendant_keys`, `descendant_count` |
+| Everything | `keys`, `values`, `iter`, each as a `Vec` |
 
 ### What is missing
 
-- `get_mut`. `insert` changes a value in its place.
-- `SubTrie`, `get_ancestor`, `get_raw_descendant`, `iter`, `keys`, `values` and the descendants, which are not here yet.
+- `SubTrie`, and with it `get_ancestor`, `get_raw_ancestor` and `get_raw_descendant`. `descendant_keys` gives the keys
+  under a prefix.
+- Iterators that are lazy. `keys`, `values` and `iter` give a `Vec`.
 - Keys of other types. `radix_trie` takes any `TrieKey`, such as `String` and the integers. Here keys are byte strings;
   a `String` key is its bytes, `key.as_bytes().to_vec()`.
 - `map_with_default`, `iter_mut` and `serde`.
+- The crate's order of keys, by bytes. Here siblings are in the order in which they were made.
 
 ## Use it with an AI model
 
@@ -358,10 +382,13 @@ help with the language and its proofs, so install them too.
 The proved program replays 238,065 cases, and compares each with what the Rust crate 0.3.1 gave. They are 2,000 rounds
 of random operations on one trie, with keys of up to 8 bytes over 2 to 8 letters, so that keys often start each other
 and nodes split. Every operation of the [API](#api) is among them, and so is `get_ancestor` of the crate, whose key's
-length is compared with `get_ancestor_len`. One alphabet has the bytes 0 and 255.
+length is compared with `get_ancestor_len`. One alphabet has the bytes 0 and 255. The crate goes through its keys in
+the order of the bytes, and this one in the order of its tree, so the keys under a prefix and all pairs are compared
+by their number and by sums of a digest of each, which don't depend on the order. `get_mut` writes a value and its
+next lookups show it.
 
 <details>
-<summary><b>Fourteen planted bugs, and the build refused each of them</b></summary>
+<summary><b>Twenty-one planted bugs, and the build refused each of them</b></summary>
 
 A contract can be proved and still say too little. As a check on that, these bugs were planted one at a time:
 
@@ -382,12 +409,26 @@ A contract can be proved and still say too little. As a check on that, these bug
   - it joins a node to its child although the child has siblings
   - taking a dead node out of its chain drops the rest of the chain
 - in the ancestors: the walk down skips the later siblings
+- in `get_mut`:
+  - it never lends the value of the empty key, as if the key had none
+  - it skips the later siblings
+  - it takes a key of one byte for the empty key
+- in `get_all_ancestor_lens`:
+  - it always gives none
+  - it leaves out the key itself
+  - it stops at four bytes
+- in `descendant_count`: it counts every key, not those under the prefix
 
 Each was refused because a contract or the trie's invariant was no longer proved. Seven more were refused too, where a
 proof no longer fitted the code and so no goal was left open to show the bug: `remove` that keeps a dead first node,
 that doesn't lower `len`, that takes the value of a longer key, or that keeps dead nodes further down, and a walk down
 for the ancestors that forgets the value found above, that counts from the node and not from the start of the key, or
-that ignores the root's value. They aren't counted. The sources without the bugs build again.
+that ignores the root's value. Ten more of the same kind were planted in the lists and the keys under a prefix:
+`descendant_keys` that always gives none, that takes the subtree of a node whose piece is shorter than the prefix;
+`keys` that leaves out the empty key, the collection that skips later siblings or keeps a piece on the path for them;
+`iter` that leaves out the values of nodes, `values` that skips the children, `get_mut` that lends the value of a
+longer key, and `get_all_ancestor_lens` that gives each length one too long or tests only the empty prefix. They
+aren't counted. The sources without the bugs build again.
 
 </details>
 
@@ -399,10 +440,12 @@ web server, `/api/v2/users/042`, with words from a list of 16, so that many shar
 
 | Call | This crate | Rust | Rust with AVX2 |
 |:--|--:|--:|--:|
-| `insert` | **506 ns** | 1.10 µs | 1.03 µs |
-| `get` | **322 ns** | 733 ns | 612 ns |
-| `get_ancestor_value`, of a key 5 bytes longer than a stored one | **425 ns** | 631 ns | 560 ns |
-| `remove`, of every key in turn | **451 ns** | 999 ns | 923 ns |
+| `insert` | **527 ns** | 1.03 µs | 942 ns |
+| `get` | **339 ns** | 639 ns | 595 ns |
+| `get_ancestor_value`, of a key 5 bytes longer than a stored one | **442 ns** | 605 ns | 551 ns |
+| `remove`, of every key in turn | **454 ns** | 833 ns | 842 ns |
+| `descendant_keys` of 4 prefixes, collected | **131 µs** | 702 µs | 690 µs |
+| `iter`, all 20,000 pairs | **1.88 ms** | 5.73 ms | 5.36 ms |
 
 These are the best of three runs of 15 rounds each, on a shared cloud machine (Intel Xeon at 2.2 GHz) that others were
 using at the time, so small differences mean little. A node here compares a whole piece of the key at once, where the
