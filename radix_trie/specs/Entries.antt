@@ -1,0 +1,184 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The pairs that `iter` gives: their keys are `keys`, and each value is what `lookup` gives its key.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, entries, firsts, free, heads, is_prefix, is_some, keys, leaf, listed, lookup, member, node, own,
+    prefixed, seconds, shaped, shift, values
+from Rattle.radix_trie.specs.Ancestor use chain_nil
+from Rattle.radix_trie.specs.Keys use drop_append, free_none, heads_one, keys_exact, prefix_append
+from Rattle.radix_trie.specs.Lemmas use bool_cases, heads_of_prefix, prefix_refl
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌||◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use lengths
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub map_append : {A B : Type 0} (f : A → B) (a b : List A) → map f (a ++ b) ≡ map f a ++ map f b
+map_append _ [] _ = refl
+map_append f (x ∷ xs) b = ap (λ r. f x ∷ r) (map_append f xs b)
+
+mod _ {V : Type 0} where
+  pub firsts_append : (a b : List (Key × V)) → firsts (a ++ b) ≡ firsts a ++ firsts b
+  firsts_append [] _ = refl
+  firsts_append ((k, _) ∷ es) b = ap (λ r. k ∷ r) (firsts_append es b)
+
+  pub seconds_append : (a b : List (Key × V)) → seconds (a ++ b) ≡ seconds a ++ seconds b
+  seconds_append [] _ = refl
+  seconds_append ((_, x) ∷ es) b = ap (λ r. x ∷ r) (seconds_append es b)
+
+  pub shift_append : (p : Key) (a b : List (Key × V)) → shift p (a ++ b) ≡ shift p a ++ shift p b
+  shift_append _ [] _ = refl
+  shift_append p ((k, x) ∷ es) b = ap (λ r. (p ++ k, x) ∷ r) (shift_append p es b)
+
+  pub firsts_shift : (p : Key) (es : List (Key × V)) → firsts (shift p es) ≡ prefixed p (firsts es)
+  firsts_shift _ [] = refl
+  firsts_shift p ((k, _) ∷ es) = ap (λ r. (p ++ k) ∷ r) (firsts_shift p es)
+
+  pub seconds_shift : (p : Key) (es : List (Key × V)) → seconds (shift p es) ≡ seconds es
+  seconds_shift _ [] = refl
+  seconds_shift p ((_, x) ∷ es) = ap (λ r. x ∷ r) (seconds_shift p es)
+
+  pub shift_shift : (q p : Key) (es : List (Key × V)) → shift q (shift p es) ≡ shift (q ++ p) es
+  shift_shift _ _ [] = refl
+  shift_shift q p ((k, x) ∷ es) =
+      let a : q ++ (p ++ k) ≡ (q ++ p) ++ k = sym (append_assoc q p k) in
+      rw (a, shift_shift q p es) refl
+
+  pub firsts_own : (p : Key) (v : Option V) → firsts (own p v) ≡ cond (is_some v) [ p ] []
+  firsts_own _ None = refl
+  firsts_own _ (Some _) = refl
+
+  pub shift_own : (q p : Key) (v : Option V) → shift q (own p v) ≡ own (q ++ p) v
+  shift_own _ _ None = refl
+  shift_own _ _ (Some _) = refl
+
+  -- The keys of the pairs are `keys`.
+  pub firsts_entries : (t : Tree V) → firsts (entries t) ≡ keys t
+  firsts_entries leaf = refl
+  firsts_entries (node p v ch nx) =
+      firsts_append (own p v) (shift p (entries ch) ++ entries nx)
+      ∙ ap (λ r. firsts (own p v) ++ r) (firsts_append (shift p (entries ch)) (entries nx))
+      ∙ rw (firsts_own p v, firsts_shift p (entries ch), firsts_entries ch, firsts_entries nx) refl
+
+  -- What `collect_entries` puts after `out`, step by step.
+  pub entries_step : (out : List (Key × V)) (path p : Key) (v : Option V) (ch nx : Tree V)
+      → out ++ shift path (entries (node p v ch nx))
+        ≡ ((out ++ own (path ++ p) v) ++ shift (path ++ p) (entries ch)) ++ shift path (entries nx)
+  entries_step out path p v ch nx =
+      let A = own (path ++ p) v in
+      let B = shift (path ++ p) (entries ch) in
+      let C = shift path (entries nx) in
+      let whole : shift path (entries (node p v ch nx)) ≡ A ++ (B ++ C) =
+          shift_append path (own p v) (shift p (entries ch) ++ entries nx)
+          ∙ ap (λ r. shift path (own p v) ++ r) (shift_append path (shift p (entries ch)) (entries nx))
+          ∙ ap (λ r. r ++ (shift path (shift p (entries ch)) ++ C)) (shift_own path p v)
+          ∙ ap (λ r. A ++ (r ++ C)) (shift_shift path p (entries ch)) in
+      ap (λ r. out ++ r) whole ∙ sym (append_assoc out A (B ++ C)) ∙ sym (append_assoc (out ++ A) B C)
+
+  -- What `collect_values` puts after `out`, step by step.
+  pub values_step : (out : List V) (p : Key) (v : Option V) (ch nx : Tree V)
+      → out ++ values (node p v ch nx) ≡ ((out ++ seconds (own p v)) ++ values ch) ++ values nx
+  values_step out p v ch nx =
+      let A = seconds (own p v) in
+      let whole : values (node p v ch nx) ≡ A ++ (values ch ++ values nx) =
+          seconds_append (own p v) (shift p (entries ch) ++ entries nx)
+          ∙ ap (λ r. A ++ r) (seconds_append (shift p (entries ch)) (entries nx))
+          ∙ ap (λ r. A ++ (r ++ values nx)) (seconds_shift p (entries ch)) in
+      ap (λ r. out ++ r) whole ∙ sym (append_assoc out A (values ch ++ values nx))
+        ∙ sym (append_assoc (out ++ A) (values ch) (values nx))
+
+  pub listed_append : (k : Key) (x : V) (a b : List (Key × V)) → listed k x (a ++ b) → listed k x a ⊎ listed k x b
+  listed_append _ _ [] _ h = inr h
+  listed_append k x ((j, y) ∷ es) b h = elim h [
+    | inl here ↦ inl (inl here)
+    | inr rest ↦ elim (listed_append k x es b rest) [
+        | inl a ↦ inl (inr a)
+        | inr c ↦ inr c
+      ]
+  ]
+
+  pub listed_shift : (k : Key) (x : V) (p : Key) (es : List (Key × V)) → listed k x (shift p es)
+      → (j : Key) × (k ≡ p ++ j) × listed j x es
+  listed_shift _ _ _ [] h = absurd h
+  listed_shift k x p ((j, y) ∷ es) h = elim h [
+    | inl here ↦ (j, here.0, inl (refl, here.1))
+    | inr rest ↦
+        let r = listed_shift k x p es rest in
+        (r.0, r.1, inr r.2)
+  ]
+
+  pub listed_own : (k : Key) (x : V) (p : Key) (v : Option V) → listed k x (own p v) → (k ≡ p) × (v ≡ Some x)
+  listed_own _ _ _ None h = absurd h
+  listed_own k x p (Some w) h = elim h [
+    | inl here ↦ (here.0, ap Some (sym here.1))
+    | inr never ↦ absurd never
+  ]
+
+  -- Every pair is what `lookup` gives its key.
+  pub entries_found : (t : Tree V) (k : Key) (x : V) → shaped t ≡ true → listed k x (entries t) → lookup t k ≡ Some x
+  entries_found leaf _ _ _ h = absurd h
+  entries_found (node [] _ _ _) _ _ bad _ = absurd (grind only (bad))
+  entries_found (node (y ∷ ys) v ch nx) k x sh h =
+      let p = y ∷ ys in
+      elim (listed_append k x (own p v) (shift p (entries ch) ++ entries nx) h) [
+        | inl mine ↦
+            let o = listed_own k x p v mine in
+            let hp : heads p p ≡ true = heads_of_prefix p p (prefix_refl p) in
+            let at : lookup (node p v ch nx) p ≡ v = grind only (hp, prefix_refl p) in
+            subst (λ j. lookup (node p v ch nx) j ≡ Some x) (sym o.0) (at ∙ o.1)
+        | inr rest ↦ elim (listed_append k x (shift p (entries ch)) (entries nx) rest) [
+            | inl below ↦
+                let s = listed_shift k x p (entries ch) below in
+                let j = s.0 in
+                let found = entries_found ch j x (grind only (sh)) s.2 in
+                let pos : 0 < length j = elim (bool_cases (eqb (length j) 0)) [
+                  | inl z ↦
+                      let e : j ≡ [] = elim j as (λ m. eqb (length m) 0 ≡ true → m ≡ []) [
+                        | [] ↦ λ _. refl
+                        | _ ∷ _ ↦ λ bad. absurd (grind only (bad))
+                      ] z in
+                      absurd (grind only (found, chain_nil ch (grind only (sh)), e))
+                  | inr z ↦ grind only (z)
+                ] in
+                let hp : heads p (p ++ j) ≡ true = heads_of_prefix p (p ++ j) (prefix_append p j) in
+                let ln : eqb (length p) (length (p ++ j)) ≡ false = grind (lengths, pos) in
+                let at : lookup (node p v ch nx) (p ++ j) ≡ lookup ch j =
+                    grind only (hp, prefix_append p j, ln, drop_append p j) in
+                subst (λ m. lookup (node p v ch nx) m ≡ Some x) (sym s.1) (at ∙ found)
+            | inr later ↦
+                let found = entries_found nx k x (grind only (sh)) later in
+                let hk : heads p k ≡ false = elim (bool_cases (heads p k)) [
+                  | inl hh ↦
+                      let off = free_none y k nx (grind only (sh)) (grind only (sh)) (sym (heads_one y ys k) ∙ hh) in
+                      absurd (grind only (off, keys_exact nx k (grind only (sh)), found))
+                  | inr hh ↦ hh
+                ] in
+                let at : lookup (node p v ch nx) k ≡ lookup nx k = grind only (hk) in
+                at ∙ found
+          ]
+      ]
+
+  -- At the root, whose piece is empty.
+  pub root_found : (v : Option V) (ch : Tree V) (k : Key) (x : V) → shaped ch ≡ true
+      → listed k x (entries (node [] v ch leaf)) → lookup (node [] v ch leaf) k ≡ Some x
+  root_found v ch k x sc h = elim (listed_append k x (own [] v) (shift [] (entries ch) ++ []) h) [
+    | inl mine ↦
+        let o = listed_own k x [] v mine in
+        subst (λ j. lookup (node [] v ch leaf) j ≡ Some x) (sym o.0) o.1
+    | inr rest ↦ elim (listed_append k x (shift [] (entries ch)) [] rest) [
+        | inl below ↦
+            let s = listed_shift k x [] (entries ch) below in
+            let j = s.0 in
+            let found = entries_found ch j x sc s.2 in
+            let at : lookup (node [] v ch leaf) j ≡ lookup ch j = elim j as
+                (λ m. lookup ch m ≡ Some x → lookup (node [] v ch leaf) m ≡ lookup ch m) [
+              | [] ↦ λ f. absurd (grind only (f, chain_nil ch sc))
+              | _ ∷ _ ↦ λ _. grind
+            ] found in
+            subst (λ m. lookup (node [] v ch leaf) m ≡ Some x) (sym s.1) (at ∙ found)
+        | inr never ↦ absurd never
+      ]
+  ]

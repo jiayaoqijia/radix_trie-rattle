@@ -8,6 +8,9 @@
 //! on one `Trie<Vec<u8>, u64>`. The operations:
 //!
 //! - `i` insert(KEY, A), and what it returned; `g` get(KEY); `r` remove(KEY); `c` whether it contains KEY
+//! - `d` the keys under KEY: their number, and digests of the keys and of the pairs; `e` the same of all pairs, of
+//!   `keys`, and the sum of `values`; `m` get_mut(KEY), set to A, and the old value; `p` the lengths of the prefixes
+//!   of KEY that have a value
 //! - `a` get_ancestor_value(KEY); `n` the length of the key of get_ancestor(KEY)
 //! - `l` len
 //! - `z` a new trie
@@ -46,6 +49,28 @@ fn hex(key: &[u8]) -> String {
     key.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+const P: u64 = 1_000_000_007;
+
+// A digest of a key, the same in tests/vector_test.
+fn hash(key: &[u8]) -> u64 {
+    let mut h: u64 = 7;
+    for &b in key {
+        h = (h * 257 + b as u64 + 1) % P;
+    }
+    h
+}
+
+// A digest of pairs, keys and values that doesn't depend on their order.
+fn digest<'a>(pairs: impl Iterator<Item = (&'a [u8], u64)>) -> Vec<u64> {
+    let (mut n, mut keys, mut both) = (0u64, 0u64, 0u64);
+    for (k, v) in pairs {
+        n += 1;
+        keys = (keys + hash(k)) % P;
+        both = (both + (hash(k) * 1_000_003 + v) % P) % P;
+    }
+    vec![n, keys, both]
+}
+
 fn opt(v: Option<&u64>) -> u64 {
     match v {
         Some(x) => x + 1,
@@ -72,13 +97,17 @@ fn main() {
         for _ in 0..steps {
             let key = random.key(alphabet, longest);
             let a = random.below(1_000_000);
-            let op = match random.below(20) {
+            let op = match random.below(26) {
                 0..=6 => b'i',
                 7 | 8 => b'g',
                 9..=11 => b'r',
                 12 | 13 => b'c',
                 14 | 15 => b'a',
                 16 | 17 => b'n',
+                18 | 19 => b'd',
+                20 => b'e',
+                21 | 22 => b'm',
+                23 | 24 => b'p',
                 _ => b'l',
             };
             let results: Vec<u64> = match op {
@@ -91,6 +120,25 @@ fn main() {
                     Some(sub) => vec![sub.key().map(|k| k.len() as u64 + 1).unwrap_or(0)],
                     None => vec![0],
                 },
+                b'd' => match trie.get_raw_descendant(&key) {
+                    Some(sub) => digest(sub.iter().map(|(k, v)| (k.as_slice(), *v))),
+                    None => vec![0, 0, 0],
+                },
+                b'e' => {
+                    let mut all = digest(trie.iter().map(|(k, v)| (k.as_slice(), *v)));
+                    all.extend(digest(trie.keys().map(|k| (k.as_slice(), 0))));
+                    all.push(trie.values().fold(0, |s, v| (s + v) % P));
+                    all
+                }
+                b'm' => match trie.get_mut(&key) {
+                    Some(v) => {
+                        let old = *v;
+                        *v = a;
+                        vec![old + 1]
+                    }
+                    None => vec![0],
+                },
+                b'p' => (0..=key.len()).filter(|&n| trie.get(&key[..n].to_vec()).is_some()).map(|n| n as u64).collect(),
                 _ => vec![trie.len() as u64],
             };
             write!(out, "{} {} {} :", op as char, hex(&key), a).unwrap();

@@ -8,6 +8,9 @@ pub mod Get
 pub mod Insert
 pub mod Remove
 pub mod Ancestor
+pub mod Collect
+pub mod Listing
+pub mod Mutate
 
 from Rattle.core.specs.Lemmas.Auto use auto
 

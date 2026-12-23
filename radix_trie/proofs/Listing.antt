@@ -1,0 +1,195 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The pairs and the values: what `collect_entries` and `collect_values` put after `out`.
+from RattleGenerated.Prelude use ThisTarget
+mod Listing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.radix_trie.crate.needs use
+    collect_entries-returns-goal, collect_entries-returns-clause-unnamed-2-goal, collect_values-returns-goal,
+    impl-Trie-V-iter-returns-goal, impl-Trie-V-iter-returns-clause-unnamed-2-goal,
+    impl-Trie-V-iter-returns-clause-unnamed-3-goal, impl-Trie-V-values-returns-goal,
+    impl-Trie-V-get_all_ancestor_lens-loop-i-preserved-goal
+from Rattle.radix_trie.specs use
+    Key, Tree, entries, is_some, keys, leaf, lens_below, lookup, node, own, seconds, shift, tree_of, values
+from Rattle.radix_trie.specs.Entries use entries_step, firsts_entries, map_append, root_found, values_step
+from Rattle.radix_trie.specs.Remove use take_append
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌∷◌, ◌≡◌, ◌≤◌
+from std.List use append-nil, map
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub collect_entries-returns-clause-unnamed-2 {𝓁} : collect_entries-returns-clause-unnamed-2-goal {𝓁}
+collect_entries-returns-clause-unnamed-2 _ known =
+    let P0 = known.args.path.old in
+    let piece = known.fields_of-node.piece in
+    let same : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P0 ++ piece =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let p2 : known.match-child.path ≡ P0 ++ piece = elim known.match-child.branch [
+      | inl way ↦ way.path-is ∙ p1
+      | inr way ↦ way.path-is ∙ way.collect_entries.ensures.unnamed-2 ∙ p1
+    ] in
+    let mark : known.len-mark.result ≡ length P0 = known.len-mark.ensures.value in
+    let p3 : known.borrow-truncate.new ≡ P0 =
+        known.truncate.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece) in
+    elim known.match-next.branch [
+      | inl way ↦ way.end-path ∙ p3
+      | inr way ↦ way.collect_entries-in-Some.ensures.unnamed-2 ∙ p3
+    ]
+
+pub collect_entries-returns {𝓁} : collect_entries-returns-goal {𝓁}
+collect_entries-returns _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let P1 = P0 ++ piece in
+    let M0 = map (λ e. (e.0, e.1.now)) O0 in
+    let same : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P1 =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let o1 : map (λ e. (e.0, e.1.now)) known.match-value.out ≡ M0 ++ own P1 v = elim known.match-value.branch [
+      | inl way ↦
+          let c : way.clone.result ≡ P1 =
+              equal_clones known.borrow-extend_from_slice.new way.clone.result way.clone.ensures.value ∙ p1 in
+          rw way.in-Full.is (ap (map (λ e. (e.0, e.1.now))) (way.out-is ∙ way.push.ensures.value)
+            ∙ map_append (λ e. (e.0, e.1.now)) O0 _ ∙ ap (λ x. M0 ++ [ (x, way.in-Full.field-0) ]) c)
+      | inr way ↦ rw way.in-Empty.is (ap (map (λ e. (e.0, e.1.now))) way.out-is ∙ sym (append-nil M0))
+    ] in
+    let M1 = M0 ++ own P1 v in
+    let oc : map (λ e. (e.0, e.1.now)) known.match-child.out ≡ M1 ++ shift P1 (entries ch) = elim known.match-child.branch [
+      | inl way ↦
+          let nil : shift P1 (entries ch) ≡ [] = ap (λ c. shift P1 (entries (tree_of c))) way.in-None.is in
+          ap (map (λ e. (e.0, e.1.now))) way.out-is ∙ o1 ∙ sym (ap (λ r. M1 ++ r) nil ∙ append-nil M1)
+      | inr way ↦
+          let child : way.deref-child.result.now ≡ way.in-Some.field-0 = grind only (way.deref-child.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          ap (map (λ e. (e.0, e.1.now))) way.out-is ∙ way.collect_entries.ensures.value ∙ rw (o1, p1, child, chis) refl
+    ] in
+    let p2 : known.match-child.path ≡ P1 = elim known.match-child.branch [
+      | inl way ↦ way.path-is ∙ p1
+      | inr way ↦ way.path-is ∙ way.collect_entries.ensures.unnamed-2 ∙ p1
+    ] in
+    let mark : known.len-mark.result ≡ length P0 = known.len-mark.ensures.value in
+    let p3 : known.borrow-truncate.new ≡ P0 =
+        known.truncate.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece) in
+    let M2 = M1 ++ shift P1 (entries ch) in
+    let end : map (λ e. (e.0, e.1.now)) known.args.out.new ≡ M2 ++ shift P0 (entries nx) = elim known.match-next.branch [
+      | inl way ↦
+          let nil : shift P0 (entries nx) ≡ [] = ap (λ c. shift P0 (entries (tree_of c))) way.in-None-next.is in
+          ap (map (λ e. (e.0, e.1.now))) way.end-out ∙ oc ∙ sym (ap (λ r. M2 ++ r) nil ∙ append-nil M2)
+      | inr way ↦
+          let next : way.deref-next.result.now ≡ way.in-Some-next.field-0 = grind only (way.deref-next.ensures.value) in
+          let nxis : nx ≡ way.in-Some-next.field-0 = ap tree_of way.in-Some-next.is in
+          way.collect_entries-in-Some.ensures.value ∙ rw (oc, p3, next, nxis) refl
+    ] in
+    rw known.fields_of-node.is (end ∙ sym (entries_step M0 P0 piece v ch nx))
+
+pub collect_values-returns {𝓁} : collect_values-returns-goal {𝓁}
+collect_values-returns _ known =
+    let O0 = known.args.out.old in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let M0 = map (λ it. it.now) O0 in
+    let o1 : map (λ it. it.now) known.match-value.out ≡ M0 ++ seconds (own piece v) = elim known.match-value.branch [
+      | inl way ↦ rw way.in-Full.is (ap (map (λ it. it.now)) (way.out-is ∙ way.push.ensures.value)
+          ∙ map_append (λ it. it.now) O0 _)
+      | inr way ↦ rw way.in-Empty.is (ap (map (λ it. it.now)) way.out-is ∙ sym (append-nil M0))
+    ] in
+    let M1 = M0 ++ seconds (own piece v) in
+    let oc : map (λ it. it.now) known.match-child.out ≡ M1 ++ values ch = elim known.match-child.branch [
+      | inl way ↦
+          let nil : values ch ≡ [] = ap (λ c. values (tree_of c)) way.in-None.is in
+          ap (map (λ it. it.now)) way.out-is ∙ o1 ∙ sym (ap (λ r. M1 ++ r) nil ∙ append-nil M1)
+      | inr way ↦
+          let child : way.deref-child.result.now ≡ way.in-Some.field-0 = grind only (way.deref-child.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          ap (map (λ it. it.now)) way.out-is ∙ way.collect_values.ensures.value ∙ rw (o1, child, chis) refl
+    ] in
+    let M2 = M1 ++ values ch in
+    let end : map (λ it. it.now) known.args.out.new ≡ M2 ++ values nx = elim known.match-next.branch [
+      | inl way ↦
+          let nil : values nx ≡ [] = ap (λ c. values (tree_of c)) way.in-None-next.is in
+          ap (map (λ it. it.now)) way.end-out ∙ oc ∙ sym (ap (λ r. M2 ++ r) nil ∙ append-nil M2)
+      | inr way ↦
+          let next : way.deref-next.result.now ≡ way.in-Some-next.field-0 = grind only (way.deref-next.ensures.value) in
+          let nxis : nx ≡ way.in-Some-next.field-0 = ap tree_of way.in-Some-next.is in
+          way.collect_values-in-Some.ensures.value ∙ rw (oc, next, nxis) refl
+    ] in
+    rw known.fields_of-node.is (end ∙ sym (values_step M0 piece v ch nx))
+
+pub impl-Trie-V-iter-returns {𝓁} : impl-Trie-V-iter-returns-goal {𝓁}
+impl-Trie-V-iter-returns _ known =
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let O1 = own [] v in
+    let o1 : map (λ e. (e.0, e.1.now)) known.match-value.out ≡ O1 = elim known.match-value.branch [
+      | inl way ↦ rw way.in-Full.is (ap (map (λ e. (e.0, e.1.now))) (way.out-is ∙ way.push.ensures.value)
+          ∙ rw (known.new-out.ensures.value, way.new.ensures.value) refl)
+      | inr way ↦ rw way.in-Empty.is (ap (map (λ e. (e.0, e.1.now))) (way.out-is ∙ known.new-out.ensures.value))
+    ] in
+    let o2 : map (λ e. (e.0, e.1.now)) known.match-children.out ≡ O1 ++ shift [] (entries ch) = elim known.match-children.branch [
+      | inl way ↦
+          let nil : shift [] (entries ch) ≡ [] = ap (λ c. shift [] (entries (tree_of c))) way.in-None.is in
+          ap (map (λ e. (e.0, e.1.now))) way.out-is ∙ o1 ∙ sym (ap (λ r. O1 ++ r) nil ∙ append-nil O1)
+      | inr way ↦
+          let first : way.deref-first.result.now ≡ way.in-Some.field-0 = grind only (way.deref-first.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          ap (map (λ e. (e.0, e.1.now))) way.out-is ∙ way.collect_entries.ensures.value
+            ∙ rw (o1, known.new-path.ensures.value, first, chis) refl
+    ] in
+    rw known.fields_of-self.is (o2 ∙ ap (λ r. O1 ++ r) (sym (append-nil (shift [] (entries ch)))))
+
+pub impl-Trie-V-iter-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-iter-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-iter-returns-clause-unnamed-2 _ known =
+    rw known.fields_of-self.is (firsts_entries (node [] known.fields_of-self.value (tree_of known.fields_of-self.children) leaf))
+
+pub impl-Trie-V-iter-returns-clause-unnamed-3 {𝓁} : impl-Trie-V-iter-returns-clause-unnamed-3-goal {𝓁}
+impl-Trie-V-iter-returns-clause-unnamed-3 _ known =
+    rw known.fields_of-self.is (λ k x h.
+      root_found known.fields_of-self.value (tree_of known.fields_of-self.children) k x known.invariant_of-self.shaped h)
+
+pub impl-Trie-V-values-returns {𝓁} : impl-Trie-V-values-returns-goal {𝓁}
+impl-Trie-V-values-returns _ known =
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let O1 = seconds (own [] v) in
+    let o1 : map (λ it. it.now) known.match-value.out ≡ O1 = elim known.match-value.branch [
+      | inl way ↦ rw way.in-Full.is (ap (map (λ it. it.now)) (way.out-is ∙ way.push.ensures.value)
+          ∙ rw known.new-out.ensures.value refl)
+      | inr way ↦ rw way.in-Empty.is (ap (map (λ it. it.now)) (way.out-is ∙ known.new-out.ensures.value))
+    ] in
+    let o2 : map (λ it. it.now) known.match-children.out ≡ O1 ++ values ch = elim known.match-children.branch [
+      | inl way ↦
+          let nil : values ch ≡ [] = ap (λ c. values (tree_of c)) way.in-None.is in
+          ap (map (λ it. it.now)) way.out-is ∙ o1 ∙ sym (ap (λ r. O1 ++ r) nil ∙ append-nil O1)
+      | inr way ↦
+          let first : way.deref-first.result.now ≡ way.in-Some.field-0 = grind only (way.deref-first.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          ap (map (λ it. it.now)) way.out-is ∙ way.collect_values.ensures.value ∙ rw (o1, first, chis) refl
+    ] in
+    rw known.fields_of-self.is (o2 ∙ sym (values_step [] [] v ch leaf ∙ append-nil (O1 ++ values ch)))
+
+pub impl-Trie-V-get_all_ancestor_lens-loop-i-preserved {𝓁} : impl-Trie-V-get_all_ancestor_lens-loop-i-preserved-goal {𝓁}
+impl-Trie-V-get_all_ancestor_lens-loop-i-preserved _ known =
+    let t = known.args.self.now in
+    let key = known.args.key.now in
+    let i0 = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let c : known.contains_key.result ≡ is_some (lookup t (take i0 key)) =
+        known.contains_key.ensures.value ∙ ap (λ k. is_some (lookup t k)) known.index.ensures.value in
+    let step : known.if-contains_key.out ≡ lens_below t key i0 ++ cond (is_some (lookup t (take i0 key))) [ i0 ] [] =
+        elim known.if-contains_key.branch [
+          | inl way ↦ rw (sym c, way.if-contains_key.is) (way.out-is ∙ way.push.ensures.value ∙ ap (λ o. o ++ [ i0 ]) inv.1)
+          | inr way ↦ rw (sym c, way.if-contains_key.is) (way.out-is ∙ inv.1 ∙ sym (append-nil (lens_below t key i0)))
+        ] in
+    let next : known.i.result ≡ suc i0 = known.i.is ∙ omega in
+    (omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is), rw next step)

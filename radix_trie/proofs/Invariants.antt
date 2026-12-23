@@ -16,7 +16,7 @@ from RattleGenerated.Logic.Types.Forms use read_code
 from Rattle.radix_trie.specs use node, leaf
 from RattleOwnership.Model use right_of
 from Rattle.core.contracts use option-Option-read, option-Option-cases, option-Option-agrees, option-Option-head
-from Rattle.radix_trie.specs use count, is_some, common as same_start, ancestor_len_upto
+from Rattle.radix_trie.specs use count, is_some, common as same_start, ancestor_len_upto, lens_below
 from RattleGenerated.Prelude use ◌≡◌ as ◌≡◌
 from RattleGenerated.Prelude use length, drop, ◌≤◌, ◌-◌
 from RattleGenerated.Prelude use Bool, cond
@@ -61,6 +61,27 @@ common = record {
       × (same_start now.a.now now.b.now ≡ now.i + same_start (drop now.i now.a.now) (drop now.i now.b.now));
   loop-i-measure = λ now. length now.a - now.i;
 }
+
+abbrev pub impl-Trie-V-get_all_ancestor_lens {𝓁} : (g : _) → given.impl-Trie-V-get_all_ancestor_lens-given {𝓁, _} g
+impl-Trie-V-get_all_ancestor_lens _ = record {
+  loop-i = λ now. (now.i ≤ suc (length now.key.now)) × (now.out ≡ lens_below now.self.now now.key.now now.i);
+  loop-i-measure = λ now. suc (length now.key) - now.i;
+}
+
+abbrev pub chain_get_mut-size {𝓁} : given.chain_get_mut-size-type {𝓁}
+chain_get_mut-size V at _ = nodes V at.old
+
+abbrev pub collect_entries-size {𝓁} : given.collect_entries-size-type {𝓁}
+collect_entries-size V at _ _ = nodes V at.now
+
+abbrev pub collect_values-size {𝓁} : given.collect_values-size-type {𝓁}
+collect_values-size V at _ = nodes V at.now
+
+abbrev pub collect-size {𝓁} : given.collect-size-type {𝓁}
+collect-size V at _ _ = nodes V at.now
+
+abbrev pub chain_descendants-size {𝓁} : given.chain_descendants-size-type {𝓁}
+chain_descendants-size V at _ _ _ = nodes V at.now
 
 abbrev pub chain_ancestor-size {𝓁} : given.chain_ancestor-size-type {𝓁}
 chain_ancestor-size V at _ _ _ = nodes V at.now

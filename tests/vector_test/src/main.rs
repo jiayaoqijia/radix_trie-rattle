@@ -35,6 +35,26 @@ fn key(data: &[u8], from: usize) -> (Vec<u8>, usize) {
     (out, i + 1)
 }
 
+const P: u64 = 1_000_000_007;
+
+// A digest of a key, the same as in tests/oracle.
+fn hash(key: &[u8]) -> u64 {
+    let mut h: u64 = 7;
+    let mut i = 0;
+    while i < key.len() {
+        h = (h * 257 + key[i] as u64 + 1) % P;
+        i += 1;
+    }
+    h
+}
+
+// Adds a pair to the digest [number, keys, pairs].
+fn add(d: &mut Vec<u64>, k: &[u8], v: u64) {
+    d[0] += 1;
+    d[1] = (d[1] + hash(k)) % P;
+    d[2] = (d[2] + (hash(k) * 1_000_003 + v) % P) % P;
+}
+
 fn opt(v: Option<&u64>) -> u64 {
     match v {
         Some(x) => x + 1,
@@ -57,6 +77,65 @@ fn answer(trie: &mut Trie<u64>, op: u8, key: Vec<u8>, a: u64) -> Vec<u64> {
             Some(n) => vec![n as u64 + 1],
             None => vec![0],
         },
+        b'd' => {
+            let mut d = vec![0, 0, 0];
+            let keys = trie.descendant_keys(&key);
+            let mut i = 0;
+            while i < keys.len() {
+                let v = match trie.get(&keys[i]) {
+                    Some(x) => *x,
+                    None => 0,
+                };
+                add(&mut d, &keys[i], v);
+                i += 1;
+            }
+            if trie.descendant_count(&key) != keys.len() {
+                d[0] = 1_000_000_000;
+            }
+            d
+        }
+        b'e' => {
+            let mut d = vec![0, 0, 0];
+            let pairs = trie.iter();
+            let mut i = 0;
+            while i < pairs.len() {
+                add(&mut d, &pairs[i].0, *pairs[i].1);
+                i += 1;
+            }
+            let mut e = vec![0, 0, 0];
+            let keys = trie.keys();
+            let mut i = 0;
+            while i < keys.len() {
+                add(&mut e, &keys[i], 0);
+                i += 1;
+            }
+            let values = trie.values();
+            let mut sum = 0;
+            let mut i = 0;
+            while i < values.len() {
+                sum = (sum + *values[i]) % P;
+                i += 1;
+            }
+            vec![d[0], d[1], d[2], e[0], e[1], e[2], sum]
+        }
+        b'm' => match trie.get_mut(&key) {
+            Some(v) => {
+                let old = *v;
+                *v = a;
+                vec![old + 1]
+            }
+            None => vec![0],
+        },
+        b'p' => {
+            let lens = trie.get_all_ancestor_lens(&key);
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < lens.len() {
+                out.push(lens[i] as u64);
+                i += 1;
+            }
+            out
+        }
         _ => vec![trie.len() as u64],
     }
 }

@@ -19,6 +19,13 @@ so for every key.
 **The ancestor is the longest prefix with a value.** `get_ancestor_len` gives the largest `n` up to the key's length
 for which `lookup` of the first `n` bytes has a value, by the definition `ancestor_len`.
 
+**`get_mut` changes one key.** After a change through the value that it lends, the key maps to the new value and
+every other key to what it mapped to before.
+
+**The keys under a prefix are exactly those stored.** `descendant_keys` gives the keys with a value that start with
+the prefix, each once, in the order of `keys`. `keys` holds each key with a value once, and `iter` and `values` give
+the pairs and values in that order, each pair as `lookup` gives it.
+
 **The tree keeps its shape**, by an invariant of the trie: every node but the root has a piece that isn't empty, the
 pieces of siblings start with different bytes, and a node without a value has at least two children.
 

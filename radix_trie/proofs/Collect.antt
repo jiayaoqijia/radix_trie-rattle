@@ -1,0 +1,340 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Collecting keys: what `collect` and `chain_descendants` put after `out`.
+from RattleGenerated.Prelude use ThisTarget
+mod Collect ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.crate.impls.Scalars use cmp-scalars-impl-PartialEq-for-u8-eq as u8_eq
+from Rattle.core.specs.Sequences.Search use starts_with
+from Rattle.radix_trie.crate.needs use
+    collect-returns-goal, collect-returns-clause-unnamed-2-goal, chain_descendants-returns-then-not-heads-goal,
+    chain_descendants-returns-then-starts_with-goal, chain_descendants-returns-then-starts_with-clause-unnamed-2-goal,
+    chain_descendants-returns-then-not-starts_with-goal, chain_descendants-returns-goal,
+    chain_descendants-returns-clause-unnamed-2-goal, impl-Trie-V-keys-returns-goal,
+    impl-Trie-V-keys-returns-clause-unnamed-2-goal, impl-Trie-V-keys-returns-clause-unnamed-3-goal,
+    impl-Trie-V-descendant_keys-returns-goal, impl-Trie-V-descendant_keys-returns-clause-unnamed-2-goal,
+    impl-Trie-V-descendant_keys-returns-clause-unnamed-3-goal
+from Rattle.radix_trie.specs.Keys use prefixed_nil, root_distinct, root_exact
+from Rattle.radix_trie.crate.proofs.Get use starts_is_prefix
+from Rattle.radix_trie.specs use Key, Tree, under, descendants, heads, is_prefix, is_some, keys, leaf, node, prefixed, tree_of
+from Rattle.radix_trie.specs.Descendants use
+    collect_step, descend_step, member_under, nil_of_length, prefixed_prefixed, root_under, under_distinct, under_nil
+from Rattle.radix_trie.specs.Remove use take_append
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, take, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌∷◌, ◌≡◌, ◌<◌, ◌||◌
+from std.List use append-nil
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub collect-returns-clause-unnamed-2 {𝓁} : collect-returns-clause-unnamed-2-goal {𝓁}
+collect-returns-clause-unnamed-2 _ known =
+    let P0 = known.args.path.old in
+    let piece = known.fields_of-node.piece in
+    let same : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P0 ++ piece =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let p2 : known.match-child.path ≡ P0 ++ piece = elim known.match-child.branch [
+      | inl way ↦ way.path-is ∙ p1
+      | inr way ↦ way.path-is ∙ way.collect.ensures.unnamed-2 ∙ p1
+    ] in
+    let mark : known.len-mark.result ≡ length P0 = known.len-mark.ensures.value in
+    let p3 : known.borrow-truncate.new ≡ P0 =
+        known.truncate.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece) in
+    elim known.match-next.branch [
+      | inl way ↦ way.end-path ∙ p3
+      | inr way ↦ way.collect-in-Some.ensures.unnamed-2 ∙ p3
+    ]
+
+pub collect-returns {𝓁} : collect-returns-goal {𝓁}
+collect-returns _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let P1 = P0 ++ piece in
+    let same : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P1 =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let o1 : known.match-value.out ≡ O0 ++ cond (is_some v) [ P1 ] [] = elim known.match-value.branch [
+      | inl way ↦
+          let c : way.clone.result ≡ P1 =
+              equal_clones known.borrow-extend_from_slice.new way.clone.result way.clone.ensures.value ∙ p1 in
+          rw way.in-Full.is (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. O0 ++ [ x ]) c)
+      | inr way ↦ rw way.in-Empty.is (way.out-is ∙ sym (append-nil O0))
+    ] in
+    let O1 = O0 ++ cond (is_some v) [ P1 ] [] in
+    let oc : known.match-child.out ≡ O1 ++ prefixed P1 (keys ch) = elim known.match-child.branch [
+      | inl way ↦
+          let nil : prefixed P1 (keys ch) ≡ [] = ap (λ c. prefixed P1 (keys (tree_of c))) way.in-None.is in
+          way.out-is ∙ o1 ∙ sym (ap (λ r. O1 ++ r) nil ∙ append-nil O1)
+      | inr way ↦
+          let child : way.deref-child.result.now ≡ way.in-Some.field-0 = grind only (way.deref-child.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          way.out-is ∙ way.collect.ensures.value ∙ rw (o1, p1, child, chis) refl
+    ] in
+    let p2 : known.match-child.path ≡ P1 = elim known.match-child.branch [
+      | inl way ↦ way.path-is ∙ p1
+      | inr way ↦ way.path-is ∙ way.collect.ensures.unnamed-2 ∙ p1
+    ] in
+    let mark : known.len-mark.result ≡ length P0 = known.len-mark.ensures.value in
+    let p3 : known.borrow-truncate.new ≡ P0 =
+        known.truncate.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece) in
+    let O2 = O1 ++ prefixed P1 (keys ch) in
+    let end : known.args.out.new ≡ O2 ++ prefixed P0 (keys nx) = elim known.match-next.branch [
+      | inl way ↦
+          let nil : prefixed P0 (keys nx) ≡ [] = ap (λ c. prefixed P0 (keys (tree_of c))) way.in-None-next.is in
+          way.end-out ∙ oc ∙ sym (ap (λ r. O2 ++ r) nil ∙ append-nil O2)
+      | inr way ↦
+          let next : way.deref-next.result.now ≡ way.in-Some-next.field-0 = grind only (way.deref-next.ensures.value) in
+          let nxis : nx ≡ way.in-Some-next.field-0 = ap tree_of way.in-Some-next.is in
+          way.collect-in-Some.ensures.value ∙ rw (oc, p3, next, nxis) refl
+    ] in
+    rw known.fields_of-node.is (end ∙ sym (collect_step O0 P0 piece v ch nx))
+
+pub chain_descendants-returns-then-not-heads {𝓁} : chain_descendants-returns-then-not-heads-goal {𝓁}
+chain_descendants-returns-then-not-heads _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let nx = tree_of known.fields_of-node.next in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ false = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let d : descendants (node piece known.fields_of-node.value (tree_of known.fields_of-node.child) nx) key
+          ≡ descendants nx key = grind only (hd) in
+    let end : known.args.out.new ≡ O0 ++ prefixed P0 (descendants nx key) = elim known.match-next.branch [
+      | inl way ↦
+          let nil : prefixed P0 (descendants nx key) ≡ [] =
+              ap (λ c. prefixed P0 (descendants (tree_of c) key)) way.in-None.is in
+          way.end-out ∙ sym (ap (λ r. O0 ++ r) nil ∙ append-nil O0)
+      | inr way ↦
+          let next : way.deref-next.result.now ≡ way.in-Some.field-0 = grind only (way.deref-next.ensures.value) in
+          let nxis : nx ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          way.chain_descendants.ensures.value ∙ rw (next, nxis) refl
+    ] in
+    rw known.fields_of-node.is (end ∙ ap (λ r. O0 ++ prefixed P0 r) (sym d))
+
+pub chain_descendants-returns-then-starts_with-clause-unnamed-2 {𝓁} : chain_descendants-returns-then-starts_with-clause-unnamed-2-goal {𝓁}
+chain_descendants-returns-then-starts_with-clause-unnamed-2 _ known =
+    let P0 = known.args.path.old in
+    let piece = known.fields_of-node.piece in
+    let same : known.deref-then-starts_with.result.now ≡ piece = grind only (known.deref-then-starts_with.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P0 ++ piece =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let p2 : known.match-child.path ≡ P0 ++ piece = elim known.match-child.branch [
+      | inl way ↦ way.path-is ∙ p1
+      | inr way ↦ way.path-is ∙ way.collect.ensures.unnamed-2 ∙ p1
+    ] in
+    let mark : known.len-mark.result ≡ length P0 = known.len-mark.ensures.value in
+    known.truncate.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece)
+
+pub chain_descendants-returns-then-starts_with {𝓁} : chain_descendants-returns-then-starts_with-goal {𝓁}
+chain_descendants-returns-then-starts_with _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let P1 = P0 ++ piece in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let qp : is_prefix key piece ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) piece key)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) p key) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-starts_with.is in
+    let d : descendants (node piece v ch nx) key ≡ cond (is_some v) [ piece ] [] ++ prefixed piece (keys ch) =
+        grind only (hd, qp) in
+    let same : known.deref-then-starts_with.result.now ≡ piece = grind only (known.deref-then-starts_with.ensures.value) in
+    let p1 : known.borrow-extend_from_slice.new ≡ P1 =
+        equal_appends known.extend_from_slice.ensures.value ∙ ap (λ x. P0 ++ x) same in
+    let o1 : known.match-value.out ≡ O0 ++ cond (is_some v) [ P1 ] [] = elim known.match-value.branch [
+      | inl way ↦
+          let c : way.clone.result ≡ P1 =
+              equal_clones known.borrow-extend_from_slice.new way.clone.result way.clone.ensures.value ∙ p1 in
+          rw way.in-Full.is (way.out-is ∙ way.push.ensures.value ∙ ap (λ x. O0 ++ [ x ]) c)
+      | inr way ↦ rw way.in-Empty.is (way.out-is ∙ sym (append-nil O0))
+    ] in
+    let O1 = O0 ++ cond (is_some v) [ P1 ] [] in
+    let end : known.args.out.new ≡ O1 ++ prefixed P1 (keys ch) = elim known.match-child.branch [
+      | inl way ↦
+          let nil : prefixed P1 (keys ch) ≡ [] = ap (λ c. prefixed P1 (keys (tree_of c))) way.in-None-child.is in
+          way.end-out ∙ o1 ∙ sym (ap (λ r. O1 ++ r) nil ∙ append-nil O1)
+      | inr way ↦
+          let child : way.deref-child.result.now ≡ way.in-Some-child.field-0 = grind only (way.deref-child.ensures.value) in
+          let chis : ch ≡ way.in-Some-child.field-0 = ap tree_of way.in-Some-child.is in
+          way.collect.ensures.value ∙ rw (o1, p1, child, chis) refl
+    ] in
+    rw known.fields_of-node.is (end ∙ sym (ap (λ r. O0 ++ prefixed P0 r) d ∙ descend_step O0 P0 piece (is_some v) (keys ch)))
+
+pub chain_descendants-returns-then-not-starts_with {𝓁} : chain_descendants-returns-then-not-starts_with-goal {𝓁}
+chain_descendants-returns-then-not-starts_with _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let nqp : is_prefix key piece ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) piece key)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) p key) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-starts_with.is in
+    let s3 : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let npq : is_prefix piece key ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym s3)
+        ∙ sym known.starts_with-2.ensures.value ∙ known.if-not-starts_with.is in
+    let d : descendants (node piece known.fields_of-node.value (tree_of known.fields_of-node.child)
+          (tree_of known.fields_of-node.next)) key ≡ [] = grind only (hd, nqp, npq) in
+    rw known.fields_of-node.is (known.end-out ∙ sym (ap (λ r. O0 ++ prefixed P0 r) d ∙ append-nil O0))
+
+pub chain_descendants-returns-clause-unnamed-2 {𝓁} : chain_descendants-returns-clause-unnamed-2-goal {𝓁}
+chain_descendants-returns-clause-unnamed-2 _ known = elim known.match-child-2.branch [
+  | inl way ↦ way.end-path
+  | inr way ↦
+      let P0 = known.args.path.old in
+      let piece = known.fields_of-node.piece in
+      let same : way.deref-in-Some.result.now ≡ piece = grind only (way.deref-in-Some.ensures.value) in
+      let p1 : way.borrow-extend_from_slice-in-Some.new ≡ P0 ++ piece =
+          equal_appends way.extend_from_slice-in-Some.ensures.value ∙ ap (λ x. P0 ++ x) same in
+      let p2 : way.borrow-chain_descendants-in-Some-3.new ≡ P0 ++ piece = way.chain_descendants-in-Some.ensures.unnamed-2 ∙ p1 in
+      let mark : way.len-mark-in-Some.result ≡ length P0 = way.len-mark-in-Some.ensures.value in
+      way.truncate-in-Some.ensures.keeps ∙ rw (mark, p2) (take_append P0 piece)
+]
+
+pub chain_descendants-returns {𝓁} : chain_descendants-returns-goal {𝓁}
+chain_descendants-returns _ known =
+    let O0 = known.args.out.old in
+    let P0 = known.args.path.old in
+    let key = known.args.key.now in
+    let piece = known.fields_of-node.piece in
+    let v = known.fields_of-node.value in
+    let ch = tree_of known.fields_of-node.child in
+    let nx = tree_of known.fields_of-node.next in
+    let s0 : known.deref.result.now ≡ piece = grind only (known.deref.ensures.value) in
+    let hd : heads piece key ≡ true = sym (ap (λ p. heads p key) s0) ∙ sym known.heads.ensures.value ∙ known.if-not-heads.is in
+    let s2 : known.deref-2.result.now ≡ piece = grind only (known.deref-2.ensures.value) in
+    let nqp : is_prefix key piece ≡ false =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) piece key)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) p key) (sym s2)
+        ∙ sym known.starts_with.ensures.value ∙ known.if-starts_with.is in
+    let s3 : known.deref-3.result.now ≡ piece = grind only (known.deref-3.ensures.value) in
+    let pq : is_prefix piece key ≡ true =
+        sym (starts_is_prefix (u8_eq {𝓁}) (λ a b. grind_qf) key piece)
+        ∙ ap (λ p. starts_with (u8_eq {𝓁}) key p) (sym s3)
+        ∙ sym known.starts_with-2.ensures.value ∙ known.if-not-starts_with.is in
+    let r = drop (length piece) key in
+    let d : descendants (node piece v ch nx) key ≡ prefixed piece (descendants ch r) = grind only (hd, nqp, pq) in
+    let end : known.args.out.new ≡ O0 ++ prefixed P0 (prefixed piece (descendants ch r)) = elim known.match-child-2.branch [
+      | inl way ↦
+          let nil : prefixed P0 (prefixed piece (descendants ch r)) ≡ [] =
+              ap (λ c. prefixed P0 (prefixed piece (descendants (tree_of c) r))) way.in-None-child-2.is in
+          way.end-out ∙ sym (ap (λ x. O0 ++ x) nil ∙ append-nil O0)
+      | inr way ↦
+          let same : way.deref-in-Some.result.now ≡ piece = grind only (way.deref-in-Some.ensures.value) in
+          let p1 : way.borrow-extend_from_slice-in-Some.new ≡ P0 ++ piece =
+              equal_appends way.extend_from_slice-in-Some.ensures.value ∙ ap (λ x. P0 ++ x) same in
+          let child : way.deref-child-in-Some.result.now ≡ way.in-Some-child-2.field-0 =
+              grind only (way.deref-child-in-Some.ensures.value) in
+          let chis : ch ≡ way.in-Some-child-2.field-0 = ap tree_of way.in-Some-child-2.is in
+          let rest : way.index.result.now ≡ r =
+              way.index.ensures.value ∙ ap (λ n. drop n key) way.len.ensures.value in
+          way.chain_descendants-in-Some.ensures.value
+            ∙ rw (p1, child, rest, chis) (ap (λ x. O0 ++ x) (sym (prefixed_prefixed P0 piece (descendants way.in-Some-child-2.field-0 r))))
+    ] in
+    rw known.fields_of-node.is (end ∙ ap (λ x. O0 ++ prefixed P0 x) (sym d))
+
+pub impl-Trie-V-keys-returns {𝓁} : impl-Trie-V-keys-returns-goal {𝓁}
+impl-Trie-V-keys-returns _ known =
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let O1 = cond (is_some v) [ [] ] [] in
+    let o1 : known.match-value.out ≡ O1 = elim known.match-value.branch [
+      | inl way ↦ rw way.in-Full.is
+          (way.out-is ∙ way.push.ensures.value ∙ rw (known.new-out.ensures.value, way.new.ensures.value) refl)
+      | inr way ↦ rw way.in-Empty.is (way.out-is ∙ known.new-out.ensures.value)
+    ] in
+    let o2 : known.match-children.out ≡ O1 ++ prefixed [] (keys ch) = elim known.match-children.branch [
+      | inl way ↦
+          let nil : prefixed [] (keys ch) ≡ [] = ap (λ c. prefixed [] (keys (tree_of c))) way.in-None.is in
+          way.out-is ∙ o1 ∙ sym (ap (λ r. O1 ++ r) nil ∙ append-nil O1)
+      | inr way ↦
+          let first : way.deref-first.result.now ≡ way.in-Some.field-0 = grind only (way.deref-first.ensures.value) in
+          let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+          way.out-is ∙ way.collect.ensures.value ∙ rw (o1, known.new-path.ensures.value, first, chis) refl
+    ] in
+    rw known.fields_of-self.is (o2 ∙ ap (λ r. O1 ++ r) (sym (append-nil (prefixed [] (keys ch)))))
+
+pub impl-Trie-V-keys-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-keys-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-keys-returns-clause-unnamed-2 g known =
+    rw (impl-Trie-V-keys-returns g known, known.fields_of-self.is)
+      (root_distinct known.fields_of-self.value (tree_of known.fields_of-self.children) known.invariant_of-self.shaped)
+
+pub impl-Trie-V-keys-returns-clause-unnamed-3 {𝓁} : impl-Trie-V-keys-returns-clause-unnamed-3-goal {𝓁}
+impl-Trie-V-keys-returns-clause-unnamed-3 g known = λ k.
+    rw (impl-Trie-V-keys-returns g known, known.fields_of-self.is)
+      (root_exact known.fields_of-self.value (tree_of known.fields_of-self.children) known.invariant_of-self.shaped k)
+
+pub impl-Trie-V-descendant_keys-returns {𝓁} : impl-Trie-V-descendant_keys-returns-goal {𝓁}
+impl-Trie-V-descendant_keys-returns _ known =
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    let key = known.args.key.now in
+    let sh = known.invariant_of-self.shaped in
+    let O1 = cond (is_some v) [ [] ] [] in
+    rw known.fields_of-self.is (elim known.if-len-eq0.branch [
+      | inl top ↦
+          let nil : key ≡ [] = nil_of_length key (sym known.len.ensures.value ∙ top.if-len-eq0.is) in
+          let o1 : top.match-value.out ≡ O1 = elim top.match-value.branch [
+            | inl way ↦ rw way.in-Full.is
+                (way.out-is ∙ way.push.ensures.value ∙ rw (known.new-out.ensures.value, way.new.ensures.value) refl)
+            | inr way ↦ rw way.in-Empty.is (way.out-is ∙ known.new-out.ensures.value)
+          ] in
+          let o2 : top.match-children.out ≡ O1 ++ prefixed [] (keys ch) = elim top.match-children.branch [
+            | inl way ↦
+                let none : prefixed [] (keys ch) ≡ [] = ap (λ c. prefixed [] (keys (tree_of c))) way.in-None.is in
+                way.out-is ∙ o1 ∙ sym (ap (λ r. O1 ++ r) none ∙ append-nil O1)
+            | inr way ↦
+                let first : way.deref-first.result.now ≡ way.in-Some.field-0 = grind only (way.deref-first.ensures.value) in
+                let chis : ch ≡ way.in-Some.field-0 = ap tree_of way.in-Some.is in
+                way.out-is ∙ way.collect.ensures.value ∙ rw (o1, known.new-path.ensures.value, first, chis) refl
+          ] in
+          rw nil (top.out-is ∙ o2 ∙ ap (λ r. O1 ++ r) (sym (append-nil (prefixed [] (keys ch))))
+            ∙ sym (under_nil (keys (node [] v ch leaf))))
+      | inr top ↦
+          let pos : 0 < length key = grind only (top.if-len-eq0.is, known.len.ensures.value) in
+          let o : top.match-children-else-len-eq0.out ≡ descendants ch key = elim top.match-children-else-len-eq0.branch [
+            | inl way ↦
+                way.out-is ∙ known.new-out.ensures.value ∙ sym (ap (λ c. descendants (tree_of c) key) way.in-None-children.is)
+            | inr way ↦
+                let first : way.deref-first-in-Some.result.now ≡ way.in-Some-children.field-0 =
+                    grind only (way.deref-first-in-Some.ensures.value) in
+                let chis : ch ≡ way.in-Some-children.field-0 = ap tree_of way.in-Some-children.is in
+                way.out-is ∙ way.chain_descendants.ensures.value
+                  ∙ rw (known.new-out.ensures.value, known.new-path.ensures.value, first, chis)
+                      (prefixed_nil (descendants way.in-Some-children.field-0 key))
+          ] in
+          top.out-is ∙ o ∙ sym (root_under v ch key sh pos)
+    ])
+
+pub impl-Trie-V-descendant_keys-returns-clause-unnamed-2 {𝓁} : impl-Trie-V-descendant_keys-returns-clause-unnamed-2-goal {𝓁}
+impl-Trie-V-descendant_keys-returns-clause-unnamed-2 g known =
+    rw (impl-Trie-V-descendant_keys-returns g known, known.fields_of-self.is)
+      (under_distinct known.args.key.now _
+        (root_distinct known.fields_of-self.value (tree_of known.fields_of-self.children) known.invariant_of-self.shaped))
+
+pub impl-Trie-V-descendant_keys-returns-clause-unnamed-3 {𝓁} : impl-Trie-V-descendant_keys-returns-clause-unnamed-3-goal {𝓁}
+impl-Trie-V-descendant_keys-returns-clause-unnamed-3 g known = λ k.
+    let v = known.fields_of-self.value in
+    let ch = tree_of known.fields_of-self.children in
+    rw (impl-Trie-V-descendant_keys-returns g known, known.fields_of-self.is)
+      (member_under known.args.key.now k (keys (node [] v ch leaf))
+        ∙ ap (λ b. is_prefix known.args.key.now k && b) (root_exact v ch known.invariant_of-self.shaped k))

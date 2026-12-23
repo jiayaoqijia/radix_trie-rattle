@@ -1,0 +1,262 @@
+-- Copyright 2026 The radix_trie-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Going down to where a key ends and collecting that part of the tree gives the stored keys that start with it, in the
+-- order of `keys`: `descendants` is `under` of `keys`.
+from Prim.Native.Nat use suc, zero
+from Rattle.radix_trie.specs use
+    Key, Tree, descendants, distinct, free, heads, is_prefix, is_some, keys, leaf, member, node, prefixed, same_key,
+    shaped, under
+from Rattle.radix_trie.specs.Keys use member_append, prefix_append, prefixed_nil
+from Rattle.radix_trie.specs.Lemmas use bool_cases, prefix_len, prefix_refl, prefix_whole, same_key_eq
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌++◌,
+    ◌-◌, ◌||◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use length-drop, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub under_append : (q : Key) (a b : List Key) → under q (a ++ b) ≡ under q a ++ under q b
+under_append _ [] _ = refl
+under_append q (k ∷ ks) b =
+    let rest = under_append q ks b in
+    elim (bool_cases (is_prefix q k)) [
+      | inl h ↦ rw h (ap (λ r. k ∷ r) rest)
+      | inr h ↦ rw h rest
+    ]
+
+pub under_nil : (ks : List Key) → under [] ks ≡ ks
+under_nil [] = refl
+under_nil (k ∷ ks) = ap (λ r. k ∷ r) (under_nil ks)
+
+pub under_one : (q p : Key) (b : Bool) → under q (cond b [ p ] []) ≡ cond (b && is_prefix q p) [ p ] []
+under_one q p true = elim (bool_cases (is_prefix q p)) [
+  | inl h ↦ rw h refl
+  | inr h ↦ rw h refl
+]
+under_one _ _ false = refl
+
+pub prefixed_append : (p : Key) (a b : List Key) → prefixed p (a ++ b) ≡ prefixed p a ++ prefixed p b
+prefixed_append _ [] _ = refl
+prefixed_append p (k ∷ ks) b = ap (λ r. (p ++ k) ∷ r) (prefixed_append p ks b)
+
+pub prefix_trans : (a b c : Key) → is_prefix a b ≡ true → is_prefix b c ≡ true → is_prefix a c ≡ true
+prefix_trans [] _ _ _ _ = refl
+prefix_trans (_ ∷ _) [] _ bad _ = absurd (grind only (bad))
+prefix_trans (_ ∷ _) (_ ∷ _) [] _ bad = absurd (grind only (bad))
+prefix_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) h1 h2 =
+    let rest = prefix_trans xs ys zs (grind only (h1)) (grind only (h2)) in
+    grind only (h1, h2, rest)
+
+pub prefix_shift : (p q j : Key) → is_prefix p q ≡ true → is_prefix q (p ++ j) ≡ is_prefix (drop (length p) q) j
+prefix_shift [] q j _ = grind
+prefix_shift (_ ∷ _) [] _ bad = absurd (grind only (bad))
+prefix_shift (x ∷ xs) (y ∷ ys) j h =
+    let rest = prefix_shift xs ys j (grind only (h)) in
+    let same : eqb y x ≡ true = grind only (h) in
+    grind (rest, same)
+
+pub prefix_either : (a b c : Key) → is_prefix a c ≡ true → is_prefix b c ≡ true → (is_prefix a b || is_prefix b a) ≡ true
+prefix_either [] _ _ _ _ = refl
+prefix_either (_ ∷ _) [] _ _ _ = grind
+prefix_either (_ ∷ _) (_ ∷ _) [] bad _ = absurd (grind only (bad))
+prefix_either (x ∷ xs) (y ∷ ys) (z ∷ zs) h1 h2 =
+    let rest = prefix_either xs ys zs (grind only (h1)) (grind only (h2)) in
+    grind only (h1, h2, rest)
+
+-- Below a piece that starts the key, the rest of the key is looked for.
+pub under_prefixed_in : (p q : Key) (ks : List Key) → is_prefix p q ≡ true
+    → under q (prefixed p ks) ≡ prefixed p (under (drop (length p) q) ks)
+under_prefixed_in _ _ [] _ = refl
+under_prefixed_in p q (k ∷ ks) h =
+    let rest = under_prefixed_in p q ks h in
+    let sh = prefix_shift p q k h in
+    elim (bool_cases (is_prefix (drop (length p) q) k)) [
+      | inl b ↦ rw (sh, b) (ap (λ r. (p ++ k) ∷ r) rest)
+      | inr b ↦ rw (sh, b) rest
+    ]
+
+-- Below a piece that the key starts, every key is kept.
+pub under_prefixed_all : (p q : Key) (ks : List Key) → is_prefix q p ≡ true → under q (prefixed p ks) ≡ prefixed p ks
+under_prefixed_all _ _ [] _ = refl
+under_prefixed_all p q (k ∷ ks) h =
+    let keep : is_prefix q (p ++ k) ≡ true = prefix_trans q p (p ++ k) h (prefix_append p k) in
+    rw keep (ap (λ r. (p ++ k) ∷ r) (under_prefixed_all p q ks h))
+
+-- Below a piece that neither starts the key nor is started by it, nothing is kept.
+pub under_prefixed_none : (p q : Key) (ks : List Key) → is_prefix p q ≡ false → is_prefix q p ≡ false
+    → under q (prefixed p ks) ≡ []
+under_prefixed_none _ _ [] _ _ = refl
+under_prefixed_none p q (k ∷ ks) h1 h2 =
+    let off : is_prefix q (p ++ k) ≡ false = elim (bool_cases (is_prefix q (p ++ k))) [
+      | inl y ↦ absurd (grind only (h1, h2, prefix_either q p (p ++ k) y (prefix_append p k)))
+      | inr y ↦ y
+    ] in
+    rw off (under_prefixed_none p q ks h1 h2)
+
+pub prefixed_prefixed : (q p : Key) (ks : List Key) → prefixed q (prefixed p ks) ≡ prefixed (q ++ p) ks
+prefixed_prefixed _ _ [] = refl
+prefixed_prefixed q p (k ∷ ks) =
+    let a : q ++ (p ++ k) ≡ (q ++ p) ++ k = sym (append_assoc q p k) in
+    let rest = prefixed_prefixed q p ks in
+    rw (a, rest) refl
+
+pub prefixed_one : (q p : Key) (b : Bool) → prefixed q (cond b [ p ] []) ≡ cond b [ q ++ p ] []
+prefixed_one _ _ true = refl
+prefixed_one _ _ false = refl
+
+-- What `chain_descendants` puts after `out` at the node where the key ends.
+pub descend_step : (out : List Key) (path p : Key) (b : Bool) (ks : List Key)
+    → out ++ prefixed path (cond b [ p ] [] ++ prefixed p ks) ≡ (out ++ cond b [ path ++ p ] []) ++ prefixed (path ++ p) ks
+descend_step out path p b ks =
+    let whole : prefixed path (cond b [ p ] [] ++ prefixed p ks) ≡ cond b [ path ++ p ] [] ++ prefixed (path ++ p) ks =
+        prefixed_append path (cond b [ p ] []) (prefixed p ks)
+        ∙ ap (λ r. r ++ prefixed path (prefixed p ks)) (prefixed_one path p b)
+        ∙ ap (λ r. cond b [ path ++ p ] [] ++ r) (prefixed_prefixed path p ks) in
+    ap (λ r. out ++ r) whole ∙ sym (append_assoc out (cond b [ path ++ p ] []) (prefixed (path ++ p) ks))
+
+mod _ {V : Type 0} where
+  -- What `collect` puts after `out`, step by step.
+  pub collect_step : (out : List Key) (path p : Key) (v : Option V) (ch nx : Tree V)
+      → out ++ prefixed path (keys (node p v ch nx))
+        ≡ ((out ++ cond (is_some v) [ path ++ p ] []) ++ prefixed (path ++ p) (keys ch)) ++ prefixed path (keys nx)
+  collect_step out path p v ch nx =
+      let a = prefixed_append path (cond (is_some v) [ p ] []) (prefixed p (keys ch) ++ keys nx) in
+      let b = prefixed_append path (prefixed p (keys ch)) (keys nx) in
+      let c = prefixed_one path p (is_some v) in
+      let d = prefixed_prefixed path p (keys ch) in
+      let A = cond (is_some v) [ path ++ p ] [] in
+      let B = prefixed (path ++ p) (keys ch) in
+      let C = prefixed path (keys nx) in
+      let whole : prefixed path (keys (node p v ch nx)) ≡ A ++ (B ++ C) =
+          a ∙ ap (λ r. prefixed path (cond (is_some v) [ p ] []) ++ r) b
+          ∙ ap (λ r. r ++ (prefixed path (prefixed p (keys ch)) ++ C)) c ∙ ap (λ r. A ++ (r ++ C)) d in
+      ap (λ r. out ++ r) whole ∙ sym (append_assoc out A (B ++ C)) ∙ sym (append_assoc (out ++ A) B C)
+
+  -- No key of a chain whose pieces start with other bytes than the key starts with.
+  pub under_free : (x : ℕ) (q : Key) (t : Tree V) → shaped t ≡ true → free x t ≡ true → heads [ x ] q ≡ true
+      → under q (keys t) ≡ []
+  under_free _ _ leaf _ _ _ = refl
+  under_free _ _ (node [] _ _ _) bad _ _ = absurd (grind only (bad))
+  under_free _ [] (node (_ ∷ _) _ _ _) _ _ bad = absurd (grind only (bad))
+  under_free x (z ∷ zs) (node (y ∷ ys) v ch nx) sh fr hq =
+      let apart : eqb y z ≡ false = grind only (fr, hq) in
+      let n1 : is_prefix (y ∷ ys) (z ∷ zs) ≡ false = grind only (apart) in
+      let n2 : is_prefix (z ∷ zs) (y ∷ ys) ≡ false = grind only (apart) in
+      let rest = under_free x (z ∷ zs) nx (grind only (sh)) (grind only (fr)) hq in
+      let a1 = under_append (z ∷ zs) (cond (is_some v) [ y ∷ ys ] []) (prefixed (y ∷ ys) (keys ch) ++ keys nx) in
+      let a2 = under_append (z ∷ zs) (prefixed (y ∷ ys) (keys ch)) (keys nx) in
+      let o = under_one (z ∷ zs) (y ∷ ys) (is_some v) in
+      let none = under_prefixed_none (y ∷ ys) (z ∷ zs) (keys ch) n1 n2 in
+      let o2 : cond (is_some v && is_prefix (z ∷ zs) (y ∷ ys)) [ y ∷ ys ] [] ≡ [] = rw n2 (grind) in
+      a1 ∙ ap (λ r. r ++ under (z ∷ zs) (prefixed (y ∷ ys) (keys ch) ++ keys nx)) (o ∙ o2) ∙ a2 ∙ rw (none, rest) refl
+
+  pub descendants_are : (t : Tree V) (q : Key) → shaped t ≡ true → 0 < length q → descendants t q ≡ under q (keys t)
+  descendants_are leaf _ _ _ = refl
+  descendants_are (node [] _ _ _) _ bad _ = absurd (grind only (bad))
+  descendants_are (node (y ∷ ys) _ _ _) [] _ bad = absurd (omega only (bad))
+  descendants_are (node (y ∷ ys) v ch nx) (z ∷ zs) sh pos =
+      let p = y ∷ ys in
+      let q = z ∷ zs in
+      let a1 = under_append q (cond (is_some v) [ p ] []) (prefixed p (keys ch) ++ keys nx) in
+      let a2 = under_append q (prefixed p (keys ch)) (keys nx) in
+      let o = under_one q p (is_some v) in
+      let whole : under q (keys (node p v ch nx))
+            ≡ cond (is_some v && is_prefix q p) [ p ] [] ++ (under q (prefixed p (keys ch)) ++ under q (keys nx)) =
+          a1 ∙ ap (λ r. r ++ under q (prefixed p (keys ch) ++ keys nx)) o ∙ ap (λ r. cond (is_some v && is_prefix q p) [ p ] [] ++ r) a2 in
+      elim (bool_cases (eqb y z)) [
+        | inr apart ↦
+            let n1 : is_prefix p q ≡ false = grind only (apart) in
+            let n2 : is_prefix q p ≡ false = grind only (apart) in
+            let none = under_prefixed_none p q (keys ch) n1 n2 in
+            let rest = descendants_are nx q (grind only (sh)) pos in
+            let d : descendants (node p v ch nx) q ≡ descendants nx q = grind only (apart) in
+            let o2 : cond (is_some v && is_prefix q p) [ p ] [] ≡ [] = rw n2 (grind) in
+            d ∙ rest ∙ sym (whole ∙ rw (o2, none) refl)
+        | inl same ↦
+            let off : under q (keys nx) ≡ [] = under_free y q nx (grind only (sh)) (grind only (sh)) (grind only (same)) in
+            let hd : heads p q ≡ true = grind only (same) in
+            elim (bool_cases (is_prefix q p)) [
+              | inl qp ↦
+                  let all = under_prefixed_all p q (keys ch) qp in
+                  let d : descendants (node p v ch nx) q ≡ cond (is_some v) [ p ] [] ++ prefixed p (keys ch) =
+                      grind only (hd, qp) in
+                  let o2 : (is_some v && is_prefix q p) ≡ is_some v = rw qp (grind) in
+                  d ∙ sym (whole ∙ rw (o2, all, off, append-nil (prefixed p (keys ch))) refl)
+              | inr nqp ↦
+                  let o2 : cond (is_some v && is_prefix q p) [ p ] [] ≡ [] = rw nqp (grind) in
+                  elim (bool_cases (is_prefix p q)) [
+                    | inl pq ↦
+                        let lpq : length p ≤ length q = prefix_len p q pq in
+                        let lt : length p < length q = elim (bool_cases (eqb (length p) (length q))) [
+                          | inl e ↦ absurd (grind only (nqp, prefix_whole p q pq (grind only (e)), prefix_refl q))
+                          | inr e ↦ grind only (e, lpq)
+                        ] in
+                        let r = drop (length p) q in
+                        let lr : 0 < length r = grind only (length-drop (length p) q, lt) in
+                        let rest = descendants_are ch r (grind only (sh)) lr in
+                        let inn = under_prefixed_in p q (keys ch) pq in
+                        let d : descendants (node p v ch nx) q ≡ prefixed p (descendants ch r) = grind only (hd, nqp, pq) in
+                        d ∙ ap (prefixed p) rest ∙ sym (whole ∙ rw (o2, inn, off, append-nil (prefixed p (under r (keys ch)))) refl)
+                    | inr npq ↦
+                        let none = under_prefixed_none p q (keys ch) npq nqp in
+                        let d : descendants (node p v ch nx) q ≡ [] = grind only (hd, nqp, npq) in
+                        d ∙ sym (whole ∙ rw (o2, none, off) refl)
+                  ]
+            ]
+      ]
+
+  -- At the root, whose piece is empty.
+  pub root_descendants : (v : Option V) (ch : Tree V) (q : Key) → shaped ch ≡ true
+      → descendants (node [] v ch leaf) q ≡ under q (keys (node [] v ch leaf))
+  root_descendants v ch [] sc =
+      let all = under_nil (keys (node [] v ch leaf)) in
+      sym (all ∙ ap (λ r. cond (is_some v) [ [] ] [] ++ r) (append-nil (prefixed [] (keys ch))))
+  root_descendants v ch (z ∷ zs) sc =
+      let q = z ∷ zs in
+      let rest = descendants_are ch q sc (omega) in
+      let a1 = under_append q (cond (is_some v) [ [] ] []) (prefixed [] (keys ch) ++ []) in
+      let o = under_one q [] (is_some v) in
+      let o2 : cond {A = List Key} (is_some v && is_prefix q []) [ [] ] [] ≡ [] = grind in
+      let d : descendants (node [] v ch leaf) q ≡ prefixed [] (descendants ch q) = grind in
+      d ∙ prefixed_nil (descendants ch q) ∙ rest
+        ∙ sym (a1 ∙ rw (o, o2, append-nil (prefixed [] (keys ch)), prefixed_nil (keys ch)) refl)
+
+mod _ {V : Type 0} where
+  -- At the root and for a key that isn't empty, what the walk among the root's children gives.
+  pub root_under : (v : Option V) (ch : Tree V) (q : Key) → shaped ch ≡ true → 0 < length q
+      → under q (keys (node [] v ch leaf)) ≡ descendants ch q
+  root_under _ _ [] _ bad = absurd (omega only (bad))
+  root_under v ch (z ∷ zs) sc _ =
+      let d : descendants (node [] v ch leaf) (z ∷ zs) ≡ prefixed [] (descendants ch (z ∷ zs)) = grind in
+      sym (root_descendants v ch (z ∷ zs) sc) ∙ d ∙ prefixed_nil (descendants ch (z ∷ zs))
+
+pub nil_of_length : (k : Key) → length k ≡ 0 → k ≡ []
+nil_of_length [] _ = refl
+nil_of_length (_ ∷ _) bad = absurd (grind only (bad))
+
+pub member_under : (q k : Key) (ks : List Key) → member k (under q ks) ≡ (is_prefix q k && member k ks)
+member_under _ _ [] = grind
+member_under q k (j ∷ js) =
+    let rest = member_under q k js in
+    elim (bool_cases (same_key k j)) [
+      | inl s ↦
+          let e : k ≡ j = same_key_eq k j s in
+          elim (bool_cases (is_prefix q j)) [
+            | inl h ↦ rw (h, s) (grind only (e, h))
+            | inr h ↦ rw h (rest ∙ grind only (e, h, s))
+          ]
+      | inr s ↦ elim (bool_cases (is_prefix q j)) [
+          | inl h ↦ rw (h) (grind only (rest, s))
+          | inr h ↦ rw h (rest ∙ grind only (s))
+        ]
+    ]
+
+pub under_distinct : (q : Key) (ks : List Key) → distinct ks ≡ true → distinct (under q ks) ≡ true
+under_distinct _ [] _ = refl
+under_distinct q (j ∷ js) d =
+    let rest = under_distinct q js (grind only (d)) in
+    elim (bool_cases (is_prefix q j)) [
+      | inl h ↦ rw h (grind only (d, rest, member_under q j js))
+      | inr h ↦ rw h rest
+    ]

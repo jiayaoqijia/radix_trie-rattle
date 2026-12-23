@@ -4,7 +4,7 @@
 // The benchmark. It also compiles against the Rust crate `radix_trie`, with which it compares: see README.md. There
 // `Map` is its `Trie<Vec<u8>, u64>`.
 
-use crate::Map;
+use crate::{under, walk, Map};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -52,6 +52,8 @@ pub fn all() {
     let mut best_get = u64::MAX;
     let mut best_ancestor = u64::MAX;
     let mut best_remove = u64::MAX;
+    let mut best_under = u64::MAX;
+    let mut best_walk = u64::MAX;
     for _ in 0..RUNS {
         let mut map = Map::new();
         let start = Instant::now();
@@ -82,6 +84,19 @@ pub fn all() {
         black_box(found);
         best_ancestor = best_ancestor.min(start.elapsed().as_nanos() as u64);
 
+        let prefixes: [&[u8]; 4] = [b"/api", b"/static/img", b"/v2/users", b"/blog/2026/page"];
+        let start = Instant::now();
+        let mut found = 0usize;
+        for i in 0..prefixes.len() {
+            found += under(&map, black_box(prefixes[i]));
+        }
+        black_box(found);
+        best_under = best_under.min(start.elapsed().as_nanos() as u64);
+
+        let start = Instant::now();
+        black_box(walk(&map));
+        best_walk = best_walk.min(start.elapsed().as_nanos() as u64);
+
         let start = Instant::now();
         for i in 0..keys.len() {
             black_box(map.remove(&keys[i][..]));
@@ -93,4 +108,6 @@ pub fn all() {
     report("get", best_get, KEYS);
     report("get_ancestor_value", best_ancestor, KEYS);
     report("remove", best_remove, KEYS);
+    report("descendant_keys, 4 prefixes", best_under, 1);
+    report("iter, all pairs", best_walk, 1);
 }
